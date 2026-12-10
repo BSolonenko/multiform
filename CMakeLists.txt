@@ -26,7 +26,8 @@ if(MULTIFORM_BUILD_DEMO)
 endif()
 
 add_subdirectory(src/core)
+add_subdirectory(src/serialization)
 
 multiform_add_library(multiform
-	PUBLIC multiform::core
+	PUBLIC multiform::core multiform::serialization
 )

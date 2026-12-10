@@ -31,6 +31,7 @@ function(multiform_add_library name)
 
 	if(IS_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/include)
 		target_include_directories(${target} ${scope} ${CMAKE_CURRENT_SOURCE_DIR}/include)
+		set_property(GLOBAL APPEND PROPERTY MULTIFORM_INCLUDE_DIRECTORIES ${CMAKE_CURRENT_SOURCE_DIR}/include)
 	endif()
 	target_compile_features(${target} ${scope} cxx_std_26)
 	if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")

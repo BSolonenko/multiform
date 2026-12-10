@@ -7,11 +7,13 @@ function(multiform_add_test name)
 endfunction()
 
 function(multiform_add_compile_fail_test name source expected)
+	get_property(directories GLOBAL PROPERTY MULTIFORM_INCLUDE_DIRECTORIES)
+	list(JOIN directories "|" directories)
 	add_test(
 		NAME ${name}
 		COMMAND ${CMAKE_COMMAND}
 			-DCOMPILER=${CMAKE_CXX_COMPILER}
-			-DINCLUDE_DIR=${CMAKE_CURRENT_SOURCE_DIR}/include
+			-DINCLUDE_DIRECTORIES=${directories}
 			-DSOURCE=${CMAKE_CURRENT_SOURCE_DIR}/${source}
 			-DEXPECTED=${expected}
 			-P ${PROJECT_SOURCE_DIR}/cmake/multiform_compile_fail.cmake

@@ -41,6 +41,7 @@ Such limits are listed under Known limitations, "Limits of the language", each w
 | Module | Header | Contents |
 |---|---|---|
 | Core | `<multiform/core.h>` | annotations, property lists with bases, names, enums, `type_info` with base types |
+| Serialization | `<multiform/serialization.h>` | a tree of values that does not depend on a format, and writing the properties of an object into it. In progress: reading, containers and the formats are not there yet |
 
 Namespace `multiform`. The module header `<multiform/core.h>` also declares the short alias `mf`; the individual headers do not. The header of a module is `<multiform/[module].h>`; its parts are `<multiform/[module]/[header].h>`.
 
@@ -136,6 +137,38 @@ mf::for_each_property_info(player, [](auto property, auto& value)
 
 `mf::annotation_of<A>`, `mf::has_annotation<A>` and `mf::has_annotation_derived_from<A>` take the description and work in constant expressions, so the visitor can branch with `if constexpr`. The third argument is a filter, as in `for_each_property`.
 
+## Serialization
+
+The module is being built step by step; this section describes what exists. A demo is in `src/serialization/demo`: an object with objects inside, written into one tree that is printed as JSON, as lines, measured as a binary packet and compared with a later tree.
+
+Serialization has two independent halves. An object is written into a tree of values, `mf::serialization::value`, and a format such as JSON or a binary one turns the tree into bytes. The tree knows nothing about a format, and a format knows nothing about reflection.
+
+```cpp
+#include <multiform/serialization.h>
+
+struct player
+{
+	[[=mf::save]] std::string m_name = "Ada";
+	[[=mf::save, =mf::rename("hp")]] int m_health = 100;
+	[[=mf::config]] double m_volume = 0.5;
+};
+
+const std::expected<mf::serialization::value, mf::serialization::write_failure> tree = mf::serialization::to_value(player{});
+// a record with the entries name = "Ada", hp = 100
+
+mf::serialization::to_value(player{}, mf::only<mf::config>);   // another filter: volume = 0.5
+```
+
+- `to_value` writes the properties of the group `mf::save`; a filter as the second argument selects others. When no property is selected it is a compile error, because an empty result is more likely a forgotten annotation.
+- A `value` is one of: null, boolean, integer, unsigned integer, real, text, array, record. A record is a list of named values, called entries; it is what JSON calls an object. The kind follows the type that was given and is never converted: `value(1)`, `value(1u)` and `value(1.0)` are three different values, and `as_integer()` of a real is `value_error::another_kind`.
+- A record keeps its entries in the order of adding and does not take a name twice: `record::add` returns `record_error::duplicate_name`.
+- An enum is written as the name of its enumerator. A value that is not an enumerator gives `write_error::unknown_enumerator` together with the name of the property.
+- Written now: `bool`, integers up to 64 bits, `float`, `double`, `std::string`, `std::string_view`, enums and objects with properties. A field of any other type is a compile error that names the field.
+- A property whose type is a class with properties becomes a record inside the record. The filter of the call is applied inside too, and an inner object in which it selects nothing is a compile error. A class without properties is not written: the library cannot know what to take from it.
+- An error inside gives the path from the outer object: `antenna.state`.
+- `char`, `wchar_t` and `char8_t`, `char16_t`, `char32_t` are rejected: a character is either a text or a small number, and the library does not guess. `std::int8_t` and `std::uint8_t` are numbers.
+- `long double` is rejected, because it does not fit the real number of a `value` without a loss.
+
 ## Layout
 
 Each module is a folder in `src/` with everything that belongs to it:
@@ -148,6 +181,7 @@ src/
         tests/                       tests; compile_fail/ holds the uses that must not compile
         demo/                        a demo program with its output
         CMakeLists.txt
+    serialization/                   the same layout
 third_party/            GoogleTest, downloaded by CMake
 ```
 
@@ -279,5 +313,6 @@ Toolchain:
 
 ```cmake
 add_subdirectory(multiform)
-target_link_libraries(app PRIVATE multiform::core)
+target_link_libraries(app PRIVATE multiform::core)            # one module
+target_link_libraries(app PRIVATE multiform::multiform)       # every module
 ```
