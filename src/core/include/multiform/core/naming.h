@@ -4,7 +4,7 @@
 
 #include <cstddef>
 #include <meta>
-#include <optional>
+#include <expected>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -60,7 +60,8 @@ namespace multiform
 			for (std::size_t index = 0; index < scopes.size() && !rooted; ++index)
 			{
 				const std::meta::info scope = scopes[index];
-				const auto named = index > 0 && std::meta::is_type(scope) ? annotation_of<type_name>(scope) : std::nullopt;
+				const bool can_be_named = index > 0 && std::meta::is_type(scope);
+				const std::expected<type_name, annotation_error> named = can_be_named ? annotation_of<type_name>(scope) : std::expected<type_name, annotation_error>(std::unexpect, annotation_error::not_found);
 				if (named)
 				{
 					parts.emplace_back(checked_type_name(scope, named->value));

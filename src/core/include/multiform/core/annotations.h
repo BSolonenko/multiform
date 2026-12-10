@@ -4,8 +4,8 @@
 
 #include <concepts>
 #include <cstddef>
+#include <expected>
 #include <meta>
-#include <optional>
 #include <string>
 #include <string_view>
 #include <type_traits>
@@ -95,18 +95,23 @@ namespace multiform
 		}
 	}
 
+	enum class annotation_error
+	{
+		not_found,
+	};
+
 	template <typename A>
-	[[nodiscard]] consteval std::optional<A> annotation_of(std::meta::info entity)
+	[[nodiscard]] consteval std::expected<A, annotation_error> annotation_of(std::meta::info entity)
 	{
 		detail::require_annotation_type<A>();
 		if (!detail::can_be_annotated(entity))
 		{
-			return std::nullopt;
+			return std::unexpected(annotation_error::not_found);
 		}
 		const auto found = std::meta::annotations_of_with_type(entity, ^^A);
 		if (found.empty())
 		{
-			return std::nullopt;
+			return std::unexpected(annotation_error::not_found);
 		}
 		if (found.size() > 1)
 		{
@@ -218,8 +223,8 @@ namespace multiform
 			const bool is_field = std::meta::is_nonstatic_data_member(entity);
 			const bool is_enumerator = std::meta::is_enumerator(entity);
 
-			std::optional<std::string_view> type_name_value;
-			std::optional<std::string_view> rename_value;
+			bool has_type_name = false;
+			bool has_rename = false;
 			bool is_property = false;
 			for (std::meta::info annotation : std::meta::annotations_of(entity))
 			{
@@ -236,12 +241,11 @@ namespace multiform
 					{
 						fail(entity, "mf::type_name names a class or an enum; to rename a property or an enumerator use mf::rename");
 					}
-					const std::string_view value = std::meta::extract<multiform::type_name>(annotation).value;
-					if (type_name_value)
+					if (has_type_name)
 					{
 						fail(entity, "mf::type_name is given twice; keep one");
 					}
-					type_name_value = value;
+					has_type_name = true;
 					break;
 				}
 				case annotation_kind::rename:
@@ -250,12 +254,11 @@ namespace multiform
 					{
 						fail(entity, "mf::rename renames a property or an enumerator; to name a type use mf::type_name");
 					}
-					const std::string_view value = std::meta::extract<multiform::rename>(annotation).value;
-					if (rename_value)
+					if (has_rename)
 					{
 						fail(entity, "mf::rename is given twice; keep one");
 					}
-					rename_value = value;
+					has_rename = true;
 					break;
 				}
 				case annotation_kind::properties:
@@ -288,7 +291,7 @@ namespace multiform
 				}
 			}
 
-			if (is_field && rename_value && !is_property && !has_annotation<properties_t>(std::meta::parent_of(entity)))
+			if (is_field && has_rename && !is_property && !has_annotation<properties_t>(std::meta::parent_of(entity)))
 			{
 				fail(entity, "mf::rename on a field that is not a property; add mf::property");
 			}

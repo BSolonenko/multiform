@@ -30,6 +30,8 @@ static_assert(mf::has_annotation<mf::property_t>(^^annotations_test::player::hea
 static_assert(mf::has_annotation<mf::property_t>(^^annotations_test::player::speed));
 static_assert(!mf::has_annotation<mf::property_t>(^^annotations_test::player::cache));
 static_assert(!mf::annotation_of<mf::rename>(^^annotations_test::player::speed));
+static_assert(mf::annotation_of<mf::rename>(^^annotations_test::player::speed).error() == mf::annotation_error::not_found);
+static_assert(mf::annotation_of<mf::rename>(^^annotations_test::player::health).transform([](mf::rename name) { return std::string_view(name.value); }) == "hp");
 static_assert(std::string_view(mf::annotation_of<mf::rename>(^^annotations_test::player::health)->value) == "hp");
 
 static_assert(!mf::has_annotation<mf::property_t>(^^annotations_test::player::level));

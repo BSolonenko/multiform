@@ -87,8 +87,8 @@ int main()
 	std::cout << info.name << '\n';                              // game.player
 	std::cout << info.derives_from(mf::info_of<game::entity>) << '\n';   // 1
 
-	std::cout << *mf::enums::to_string(game::team::blue) << '\n';     // blue; to_string returns an optional
-	if (const auto parsed = mf::enums::from_string<game::team>("red"))   // optional<team>
+	std::cout << *mf::enums::to_string(game::team::blue) << '\n';     // blue; to_string returns std::expected
+	if (const auto parsed = mf::enums::from_string<game::team>("red"))   // std::expected<team, mf::enums::error>
 	{
 		std::cout << *mf::enums::to_string(*parsed) << '\n';         // red
 	}
@@ -104,6 +104,7 @@ int main()
 | your own filter | a type derived from `mf::property_filter` with `static consteval bool accepts(std::meta::info)` |
 | visit with the description of the property | `mf::for_each_property_info(object, [](auto property, auto& value) {...})` |
 | the list itself | `mf::properties_of<T>()`, `mf::property_count<T, filter>` |
+| a result that can be absent | `std::expected`: `annotation_of` with `mf::annotation_error`, `enums::to_string` and `enums::from_string` with `mf::enums::error`; chain with `and_then`, `transform`, `value_or` |
 | enums | `mf::enums::values<E>`, `names<E>`, `count<E>`, `to_string`, `from_string<E>`, `contains`, `enumerator_name_of` |
 | types | `mf::info_of<T>` (name, abstract, bases, `derives_from`), `mf::type_name_v<T>` |
 
@@ -212,7 +213,7 @@ Defined behaviour to keep in mind. Nothing here is silent; these are the rules a
 - **`mf::only` and `mf::except` select by the type of the group, not by its value.** A group used there must be an empty type. A group with data can still mark a field and be read with `annotation_of`, but it is rejected in `mf::only` and `mf::except`. `mf::only<mf::property>` selects every property, also the ones made by `mf::properties` on the class. To select by a value of an annotation write a filter with `accepts`.
 - Property names are unique in the whole type, bases included, whatever the filter: two properties with one name are an error even when they are in different groups and are never requested together.
 - Enums are checked as far as the operation needs: `count`, `values` and `contains` check the annotations of the enum and of every enumerator; `names`, `to_string` and `from_string` also require the names to be unique, and `to_string` requires the values to be unique. `enumerator_name_of` checks the enum and the one enumerator it is given.
-- `enums::to_string` returns `std::optional<std::string_view>`: it is empty for a value that is not an enumerator.
+- A function whose result can be absent returns `std::expected`, never a default value. The error type belongs to the part that reports it: `annotation_of` gives `mf::annotation_error::not_found`, `enums::to_string` gives `mf::enums::error::unknown_value` for a value that is not an enumerator, and `enums::from_string` gives `mf::enums::error::unknown_name`. The calls chain with `and_then`, `transform` and `value_or`.
 - `enums::contains<E>(number)` compares the number with the values of the enumerators as numbers, whatever the two integer types are: `contains<E>(-1)` is `false` for an enum whose largest value is `4294967295u`. `bool`, a value of another enum and a number wider than `std::uintmax_t` are rejected.
 - Enumerator names are compared with each other only where `mf::rename` is used. An enum with about a thousand renamed enumerators can reach the limit of the compiler for constant evaluation; the compiler then stops with an error that names `-fconstexpr-ops-limit`.
 - **`mf::properties` is for classes whose fields are all public.** A private or protected field in such a class is a compile error, so a field added later cannot become a property unnoticed. A private field is made a property one by one with `mf::property` or a group.

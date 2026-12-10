@@ -8,7 +8,7 @@
 #include <cstddef>
 #include <functional>
 #include <meta>
-#include <optional>
+#include <expected>
 #include <span>
 #include <string>
 #include <string_view>
@@ -322,7 +322,7 @@ namespace multiform
 	};
 
 	template <typename A, std::meta::info member>
-	[[nodiscard]] constexpr std::optional<A> annotation_of(property_info<member>) noexcept
+	[[nodiscard]] constexpr std::expected<A, annotation_error> annotation_of(property_info<member>) noexcept
 	{
 		return annotation_of<A>(member);
 	}

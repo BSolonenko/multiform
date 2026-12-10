@@ -7,8 +7,8 @@
 #include <concepts>
 #include <cstddef>
 #include <cstdint>
+#include <expected>
 #include <meta>
-#include <optional>
 #include <string>
 #include <string_view>
 #include <type_traits>
@@ -17,6 +17,12 @@
 
 namespace multiform::enums
 {
+	enum class error
+	{
+		unknown_value,
+		unknown_name,
+	};
+
 	namespace detail
 	{
 		consteval std::size_t count_enumerators(std::meta::info type)
@@ -205,7 +211,7 @@ namespace multiform::enums
 	}
 
 	template <typename E>
-	[[nodiscard]] constexpr std::optional<std::string_view> to_string(E value) noexcept
+	[[nodiscard]] constexpr std::expected<std::string_view, error> to_string(E value) noexcept
 	{
 		if constexpr (std::is_enum_v<E>)
 		{
@@ -217,17 +223,17 @@ namespace multiform::enums
 					return names<E>[index];
 				}
 			}
-			return std::nullopt;
+			return std::unexpected(error::unknown_value);
 		}
 		else
 		{
 			static_cast<void>(count<E>);
-			return std::nullopt;
+			return std::unexpected(error::unknown_value);
 		}
 	}
 
 	template <typename E>
-	[[nodiscard]] constexpr std::optional<E> from_string(std::string_view text) noexcept
+	[[nodiscard]] constexpr std::expected<E, error> from_string(std::string_view text) noexcept
 	{
 		for (std::size_t index = 0; index < count<E>; ++index)
 		{
@@ -236,6 +242,6 @@ namespace multiform::enums
 				return values<E>[index];
 			}
 		}
-		return std::nullopt;
+		return std::unexpected(error::unknown_name);
 	}
 }

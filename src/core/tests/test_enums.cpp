@@ -35,6 +35,11 @@ static_assert(!mf::enums::to_string(static_cast<enums_test::empty>(0)).has_value
 static_assert(mf::enums::from_string<enums_test::mode>("idle") == enums_test::mode::idle);
 static_assert(mf::enums::from_string<enums_test::plain_color>("green") == enums_test::green);
 static_assert(!mf::enums::from_string<enums_test::mode>("missing"));
+static_assert(mf::enums::from_string<enums_test::mode>("missing").error() == mf::enums::error::unknown_name);
+static_assert(mf::enums::to_string(static_cast<enums_test::mode>(42)).error() == mf::enums::error::unknown_value);
+static_assert(mf::enums::from_string<enums_test::mode>("running").and_then([](enums_test::mode value) { return mf::enums::to_string(value); }) == "running");
+static_assert(mf::enums::from_string<enums_test::mode>("missing").and_then([](enums_test::mode value) { return mf::enums::to_string(value); }).error() == mf::enums::error::unknown_name);
+static_assert(mf::enums::to_string(static_cast<enums_test::mode>(42)).value_or("?") == "?");
 static_assert(!mf::enums::from_string<enums_test::mode>("Idle"));
 static_assert(!mf::enums::from_string<enums_test::empty>("idle"));
 

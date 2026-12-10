@@ -24,6 +24,7 @@ static_assert(mf::info_of<core_test::player>.derives_from(mf::info_of<core_test:
 static_assert(mf::has_annotation<mf::save_t>(^^core_test::player::m_health));
 static_assert(mf::property_name_of(^^core_test::player::m_health) == "health");
 static_assert(mf::type_list().empty());
+static_assert(mf::enums::from_string<core_test::mode>("none").error() == mf::enums::error::unknown_name);
 static_assert(mf::info_of<core_test::player>.bases.size() == 1);
 
 TEST(core, the_module_header_brings_everything_and_the_alias)
