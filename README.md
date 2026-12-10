@@ -36,6 +36,17 @@ Every change to the library, by a person or by an AI agent, is reviewed with one
 
 What the library cannot check is listed under Known limitations, "Behaviour to keep in mind".
 
+## Names
+
+Names do not depend on anything but the declaration itself, so they are the same in every source file.
+
+| Name of | Is | Override |
+|---|---|---|
+| a type | its namespaces and its own identifier joined with `.`, as written: `game::player` is `game.player` | `[[=mf::type_name("...")]]` |
+| a property | the field identifier without the `m_` prefix and without leading and trailing `_`: `m_health` is `health` | `[[=mf::rename("...")]]` |
+
+There is no naming policy and no name conversion in the library. A format that needs another spelling (`snake_case` keys in JSON, words in an editor) converts the names itself when it writes and reads.
+
 ## Known limitations
 
 Misuse is reported as a compile error that names the entity, for example:
@@ -44,16 +55,30 @@ Misuse is reported as a compile error that names the entity, for example:
 multiform: 'game::player::m_health': mf::properties marks a whole class; to mark one field use mf::property
 ```
 
+Not supported yet, reported as a compile error:
+
+| Case | Message ends with |
+|---|---|
+| a class template specialization, or a type nested in one, as a named type | `templates have no type name yet` |
+| a type declared inside a function | `a type declared inside a function has no type name yet` |
+| an unnamed type, a lambda | `an unnamed type has no type name` |
+| a type in an unnamed namespace | `a type in an unnamed namespace has no type name` |
+| a class or enum that is only declared, not defined yet | `is only declared here` |
+
 Rejected as mistakes:
 
 - an annotation in the wrong place: `mf::properties` on a field, `mf::property` or a group on a class, `mf::rename` on a type, `mf::type_name` on a field, any of them on a static member or a function;
 - something that is not an annotation used as one: a filter, a type derived from `mf::rename`, `mf::type_name` or `mf::properties_t`;
 - `mf::rename` on a field that is not a property;
-- `mf::type_name` or `mf::rename` given twice on one entity, also with the same value; an empty name, a name with a zero character;
+- `mf::type_name` or `mf::rename` given twice on one entity, also with the same value; an empty name, a name with a zero character, a type name with an empty part (`.a`, `a.`, `a..b`);
 - an annotation of the library on an alias, on a base class in the list of bases, or on a member of an anonymous union where it does not belong.
 
 Behaviour to keep in mind:
 
+- `mf::type_name` on a class is also the prefix of the names of its nested types.
+- An annotation on an alias (`using a [[=mf::type_name("x")]] = T;`) is rejected by `type_name_of(^^a)`, but it cannot be seen through a template argument or through a second alias: `type_name_v<a>` silently names `T`. Put the annotation on the type.
+- An inline namespace is part of the type name: `lib::v2::item` is `lib.v2.item`, and moving `inline` to `v3` renames the types. The language does not let the library tell an inline namespace from an ordinary one. For the same reason some types of the standard library get names with internal parts, such as `std.filesystem.__cxx11.path`; give stable names with `mf::type_name`.
+- **Type names are not checked for uniqueness.** Two types can be given one `mf::type_name`, and `mf::type_name("a.b")` on one type equals the name of `b` nested in a class named `a`. The identity of a type is `info_of<T>`, not its name; anything that looks types up by name must check uniqueness itself.
 - `annotation_of<A>` is an error when the entity has more than one annotation of the type `A`; `all_annotations_of<A>` returns every one.
 - **`[[mf::property]]` without `=` is an attribute, not an annotation, and the compiler ignores it.** Built through CMake this is a compile error: `multiform::core` passes `-Werror=attributes` to every target that links it. The option `MULTIFORM_STRICT_ATTRIBUTES=OFF` turns that off, and a project that does not use CMake must pass the flag itself; without it the compiler only warns and the field is silently not a property. Vendor attributes of other libraries are let through with `-Wno-attributes=vendor::`.
 - **Annotations on a template itself are not checked.** The library sees them only on a specialization that is used; a member template with a misplaced annotation is never reported.
