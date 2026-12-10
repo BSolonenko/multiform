@@ -47,6 +47,7 @@ What the library cannot check is listed under Known limitations, "Behaviour to k
 | your own filter | a type derived from `mf::property_filter` with `static consteval bool accepts(std::meta::info)` |
 | visit with the description of the property | `mf::for_each_property_info(object, [](auto property, auto& value) {...})` |
 | the list itself | `mf::properties_of<T>()`, `mf::property_count<T, filter>` |
+| enums | `mf::enums::values<E>`, `names<E>`, `count<E>`, `to_string`, `from_string<E>`, `contains`, `enumerator_name_of` |
 
 ### Reading other annotations of a property
 
@@ -84,6 +85,7 @@ Names do not depend on anything but the declaration itself, so they are the same
 |---|---|---|
 | a type | its namespaces and its own identifier joined with `.`, as written: `game::player` is `game.player` | `[[=mf::type_name("...")]]` |
 | a property | the field identifier without the `m_` prefix and without leading and trailing `_`: `m_health` is `health` | `[[=mf::rename("...")]]` |
+| an enumerator | its identifier as written | `[[=mf::rename("...")]]` after the enumerator name |
 
 There is no naming policy and no name conversion in the library. A format that needs another spelling (`snake_case` keys in JSON, words in an editor) converts the names itself when it writes and reads.
 
@@ -129,6 +131,10 @@ Behaviour to keep in mind:
 - A field of a struct type is a property only if the field itself is marked; marks inside the field's type do not make the field a property.
 - **`mf::only` and `mf::except` select by the type of the group, not by its value.** A group used there must be an empty type. A group with data can still mark a field and be read with `annotation_of`, but it is rejected in `mf::only` and `mf::except`. `mf::only<mf::property>` selects every property, also the ones made by `mf::properties` on the class. To select by a value of an annotation write a filter with `accepts`.
 - Property names are unique in the whole type, bases included, whatever the filter: two properties with one name are an error even when they are in different groups and are never requested together.
+- Enums are checked as far as the operation needs: `count`, `values` and `contains` check the annotations of the enum and of every enumerator, and only `names`, `to_string` and `from_string` also require the names to be unique. `enumerator_name_of` checks the enum and the one enumerator it is given.
+- `enums::to_string` returns `std::optional<std::string_view>`: it is empty for a value that is not an enumerator. When two enumerators have one value it returns the name of the first, so `from_string` followed by `to_string` can give another name than the one that was read.
+- `enums::contains<E>(number)` compares the number with the values of the enumerators as numbers, whatever the two integer types are: `contains<E>(-1)` is `false` for an enum whose largest value is `4294967295u`. `bool`, a value of another enum and a number wider than `std::uintmax_t` are rejected.
+- Enumerator names are compared with each other only where `mf::rename` is used. An enum with about a thousand renamed enumerators can reach the limit of the compiler for constant evaluation; the compiler then stops with an error that names `-fconstexpr-ops-limit`.
 - An inline namespace is part of the type name: `lib::v2::item` is `lib.v2.item`, and moving `inline` to `v3` renames the types. The language does not let the library tell an inline namespace from an ordinary one. For the same reason some types of the standard library get names with internal parts, such as `std.filesystem.__cxx11.path`; give stable names with `mf::type_name`.
 - **Type names are not checked for uniqueness.** Two types can be given one `mf::type_name`, and `mf::type_name("a.b")` on one type equals the name of `b` nested in a class named `a`. The identity of a type is `info_of<T>`, not its name; anything that looks types up by name must check uniqueness itself.
 - **`mf::properties` is for classes whose fields are all public.** A private or protected field in such a class is a compile error, so a field added later cannot become a property unnoticed. A private field is made a property one by one with `mf::property` or a group.
