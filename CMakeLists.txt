@@ -3,7 +3,6 @@ project(multiform VERSION 0.1.0 LANGUAGES CXX)
 
 option(MULTIFORM_BUILD_TESTS "Build multiform tests" ${PROJECT_IS_TOP_LEVEL})
 option(MULTIFORM_BUILD_DEMO "Build multiform demo programs" ${PROJECT_IS_TOP_LEVEL})
-option(MULTIFORM_STRICT_ATTRIBUTES "Make an ignored attribute, such as [[mf::property]] written without the equals sign, a compile error for every target that uses multiform" ON)
 
 if(PROJECT_IS_TOP_LEVEL)
 	set(CMAKE_CXX_EXTENSIONS OFF)

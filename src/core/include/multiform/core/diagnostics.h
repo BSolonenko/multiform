@@ -4,6 +4,8 @@
 #include <string>
 #include <string_view>
 
+#pragma GCC diagnostic error "-Wattributes"
+
 namespace multiform::detail
 {
 	consteval std::u8string to_u8(std::string_view text)
