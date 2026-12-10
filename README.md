@@ -36,6 +36,46 @@ Every change to the library, by a person or by an AI agent, is reviewed with one
 
 What the library cannot check is listed under Known limitations, "Behaviour to keep in mind".
 
+## Quick start
+
+| What | How |
+|---|---|
+| a field is a property | `[[=mf::property]]`, or a group: `[[=mf::save]]`, `[[=mf::config]]` |
+| every field of a class is a property | `[[=mf::properties]]` on the class |
+| your own group | `struct network_t : mf::property_t {}; inline constexpr network_t network;` |
+| select properties | `mf::all`, `mf::only<group>`, `mf::except<group>`, combined with `&&`, `\|\|`, `!` |
+| your own filter | a type derived from `mf::property_filter` with `static consteval bool accepts(std::meta::info)` |
+| visit with the description of the property | `mf::for_each_property_info(object, [](auto property, auto& value) {...})` |
+| the list itself | `mf::properties_of<T>()`, `mf::property_count<T, filter>` |
+
+### Reading other annotations of a property
+
+`for_each_property` gives the visitor the name and the value. `for_each_property_info` gives it a description of the property instead of the name: an empty object whose type carries the field.
+
+```cpp
+struct range { int min; int max; };
+
+struct player
+{
+	[[=mf::save, =range{ 0, 100 }]] int m_health = 100;
+};
+
+mf::for_each_property_info(player, [](auto property, auto& value)
+{
+	property.name;         // "health"
+	property.identifier;   // "m_health", the field as written
+	property.reflection;   // std::meta::info of the field
+
+	if constexpr (mf::has_annotation<range>(property))
+	{
+		constexpr range limits = *mf::annotation_of<range>(property);
+		value = std::clamp(value, limits.min, limits.max);
+	}
+});
+```
+
+`mf::annotation_of<A>`, `mf::has_annotation<A>` and `mf::has_annotation_derived_from<A>` take the description and work in constant expressions, so the visitor can branch with `if constexpr`. The third argument is a filter, as in `for_each_property`.
+
 ## Names
 
 Names do not depend on anything but the declaration itself, so they are the same in every source file.
@@ -63,6 +103,10 @@ Not supported yet, reported as a compile error:
 | a type declared inside a function | `a type declared inside a function has no type name yet` |
 | an unnamed type, a lambda | `an unnamed type has no type name` |
 | a type in an unnamed namespace | `a type in an unnamed namespace has no type name` |
+| a bit-field as a property | `a bit-field cannot be a property yet` |
+| a property inside an anonymous union or struct, or `mf::properties` on a class that has one | `anonymous union or struct` |
+| `mf::properties` on a class with a private or protected field | `mf::properties covers public fields only` |
+| a class with properties inherited twice without `virtual` | `its class is a base more than once` |
 | a class or enum that is only declared, not defined yet | `is only declared here` |
 
 Rejected as mistakes:
@@ -71,14 +115,31 @@ Rejected as mistakes:
 - something that is not an annotation used as one: a filter, a type derived from `mf::rename`, `mf::type_name` or `mf::properties_t`;
 - `mf::rename` on a field that is not a property;
 - `mf::type_name` or `mf::rename` given twice on one entity, also with the same value; an empty name, a name with a zero character, a type name with an empty part (`.a`, `a.`, `a..b`);
-- an annotation of the library on an alias, on a base class in the list of bases, or on a member of an anonymous union where it does not belong.
+- an annotation of the library on an alias, on a base class in the list of bases, or on a member of an anonymous union where it does not belong;
+- two properties of one type, bases included, or two enumerators of one enum with the same name;
+- a filter without `accepts`, a group used where a filter is needed (`!mf::save`), a visitor that cannot take one of the properties.
+
+Filters are objects without data, and selection depends only on their types: `mf::only<mf::save>`, `mf::property_count<T, mf::only<mf::save>>`, `mf::for_each_property(object, visitor, mf::only<mf::save>)`. A filter or a group with data members is rejected; a filter that needs a value takes it as a template parameter (`version_filter<2>`). Passing a type where the object is expected (`mf::only<mf::save_t>`, `property_count<T, mf::all_t>`) is a plain `type/value mismatch` error from the compiler; the library cannot replace it.
 
 Behaviour to keep in mind:
 
+- **`for_each_property` uses the static type.** Called through a reference to a base class it visits the properties of the base only. The visitor always gets the property as an lvalue, also when the object was passed as a temporary.
 - `mf::type_name` on a class is also the prefix of the names of its nested types.
 - An annotation on an alias (`using a [[=mf::type_name("x")]] = T;`) is rejected by `type_name_of(^^a)`, but it cannot be seen through a template argument or through a second alias: `type_name_v<a>` silently names `T`. Put the annotation on the type.
+- A field of a struct type is a property only if the field itself is marked; marks inside the field's type do not make the field a property.
+- **`mf::only` and `mf::except` select by the type of the group, not by its value.** A group used there must be an empty type. A group with data can still mark a field and be read with `annotation_of`, but it is rejected in `mf::only` and `mf::except`. `mf::only<mf::property>` selects every property, also the ones made by `mf::properties` on the class. To select by a value of an annotation write a filter with `accepts`.
+- Property names are unique in the whole type, bases included, whatever the filter: two properties with one name are an error even when they are in different groups and are never requested together.
 - An inline namespace is part of the type name: `lib::v2::item` is `lib.v2.item`, and moving `inline` to `v3` renames the types. The language does not let the library tell an inline namespace from an ordinary one. For the same reason some types of the standard library get names with internal parts, such as `std.filesystem.__cxx11.path`; give stable names with `mf::type_name`.
 - **Type names are not checked for uniqueness.** Two types can be given one `mf::type_name`, and `mf::type_name("a.b")` on one type equals the name of `b` nested in a class named `a`. The identity of a type is `info_of<T>`, not its name; anything that looks types up by name must check uniqueness itself.
+- **`mf::properties` is for classes whose fields are all public.** A private or protected field in such a class is a compile error, so a field added later cannot become a property unnoticed. A private field is made a property one by one with `mf::property` or a group.
+- **`mf::except` and `mf::all` take in every property added later.** For data that leaves the program (files, network) select with `mf::only<group>`, so a new field is not sent until it is marked.
+- **The visitor takes the value by reference.** A visitor with a fixed parameter type must name the type of the property: `int` for a `double` property is a compile error, because the value would be converted. A generic visitor cannot be checked this way: `auto value` compiles and gets a copy, so write `auto&` or `const auto&`.
+- The value returned by the visitor is ignored; `return false` does not stop the visit.
+- **A class without properties is visited as nothing.** `for_each_property` on an unmarked class, or on a wrapper such as `std::optional<T>` instead of the object inside, calls the visitor zero times and is not an error.
+- On a const object the values are const, except a `mutable` field and the target of a reference field, which stay writable as in the language.
+- `mf::properties` covers the non-static fields of its own class only: static members are not properties, and a derived class does not inherit the mark.
+- A group derived from another group belongs to both: a field marked with `quick_t : mf::save_t` is selected by `mf::only<mf::save>`.
+- `mf::property_info<member>` exists only for a property; for any other member it is a compile error.
 - `annotation_of<A>` is an error when the entity has more than one annotation of the type `A`; `all_annotations_of<A>` returns every one.
 - **`[[mf::property]]` without `=` is an attribute, not an annotation, and the compiler ignores it.** Built through CMake this is a compile error: `multiform::core` passes `-Werror=attributes` to every target that links it. The option `MULTIFORM_STRICT_ATTRIBUTES=OFF` turns that off, and a project that does not use CMake must pass the flag itself; without it the compiler only warns and the field is silently not a property. Vendor attributes of other libraries are let through with `-Wno-attributes=vendor::`.
 - **Annotations on a template itself are not checked.** The library sees them only on a specialization that is used; a member template with a misplaced annotation is never reported.
