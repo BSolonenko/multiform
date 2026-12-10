@@ -3,11 +3,8 @@
 #include <multiform/core/naming.h>
 #include <multiform/core/type_list.h>
 
-#include <concepts>
-#include <cstddef>
 #include <meta>
 #include <span>
-#include <string>
 #include <string_view>
 #include <type_traits>
 #include <vector>
@@ -27,7 +24,6 @@ namespace multiform
 
 		const std::string_view name;
 		const bool abstract;
-		const bool default_constructible;
 		const type_list bases;
 
 		[[nodiscard]] constexpr bool derives_from(const type_info& base) const noexcept
@@ -49,10 +45,9 @@ namespace multiform
 	private:
 		friend struct detail::type_info_access;
 
-		constexpr type_info(std::string_view type_name, bool is_abstract, bool is_default_constructible, type_list direct_bases) noexcept
+		constexpr type_info(std::string_view type_name, bool is_abstract, type_list direct_bases) noexcept
 			: name(type_name)
 			, abstract(is_abstract)
-			, default_constructible(is_default_constructible)
 			, bases(direct_bases) {}
 	};
 
@@ -73,14 +68,6 @@ namespace multiform
 				fail(type, "the class is only declared here; describe it after its definition");
 			}
 			const std::meta::info described = std::meta::dealias(type);
-			for (std::meta::info scope = described; std::meta::has_parent(scope); )
-			{
-				scope = std::meta::parent_of(scope);
-				if (std::meta::is_type(scope) && !std::meta::is_complete_type(scope))
-				{
-					fail(described, "the enclosing class '" + std::string(std::meta::display_string_of(scope)) + "' is not complete here, so the class cannot be described correctly yet; use info_of after the end of the enclosing class");
-				}
-			}
 			check_class_annotations(described);
 			if (supports_type_name(described))
 			{
@@ -105,12 +92,6 @@ namespace multiform
 		template <complete T>
 		inline constexpr bool is_abstract<T> = std::is_abstract_v<T>;
 
-		template <typename T>
-		inline constexpr bool is_default_constructible = false;
-
-		template <complete T>
-		inline constexpr bool is_default_constructible<T> = std::default_initializable<T>;
-
 		struct type_info_access
 		{
 			template <typename T>
@@ -118,7 +99,7 @@ namespace multiform
 			{
 				const std::string_view name = described_name_of(^^T);
 				const type_list bases(direct_bases_of<T>());
-				return type_info(name, is_abstract<T>, is_default_constructible<T>, bases);
+				return type_info(name, is_abstract<T>, bases);
 			}
 		};
 	}

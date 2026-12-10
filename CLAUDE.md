@@ -22,12 +22,15 @@ Ask it about every change, before proposing it and when reviewing it:
 
 **Can this code compile, run without an error and still give a wrong result?**
 
-If it can, do one of two things:
+If it can, remove the possibility. In order of preference:
 
-- remove the possibility: make the case a compile error with a message that names the entity and says what to write instead;
-- if the language does not allow that, write the limit down in "Known limitations" of `README.md`.
+- make the case a compile error with a message that names the entity and says what to write instead;
+- change the interface so that the wrong use cannot be written;
+- take the feature out until it can be made correct.
 
-Never leave such a case undocumented, and never hide it behind a default value, a fallback or a silent skip.
+**Writing a silent error down does not fix it.** Documentation is only for a limit of the language itself that the library cannot control. Such a limit goes to "Known limitations" of `README.md` together with the reason why no check is possible.
+
+Never leave such a case undocumented, and never hide it behind a default value, a fallback or a silent skip. A feature whose result can be silently wrong is not kept because it is useful or because a later module will need it.
 
 ## What follows from this
 

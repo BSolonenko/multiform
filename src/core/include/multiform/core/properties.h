@@ -150,45 +150,47 @@ namespace multiform
 
 	namespace detail
 	{
-		template <typename M>
-		struct value_parameter {};
+		template <typename F, typename N, typename V>
+		concept has_exact_call =
+			requires { static_cast<void (F::*)(N, V) const>(&F::operator()); } ||
+			requires { static_cast<void (F::*)(N, V)>(&F::operator()); } ||
+			requires { static_cast<void (F::*)(N, V) const&>(&F::operator()); } ||
+			requires { static_cast<void (F::*)(N, V) &>(&F::operator()); } ||
+			requires { static_cast<void (*)(N, V)>(&F::operator()); } ||
+			(std::is_pointer_v<F> && std::is_convertible_v<F, void (*)(N, V)>);
 
-		template <typename C, typename R, typename N, typename V>
-		struct value_parameter<R (C::*)(N, V)> { using type = V; };
+		template <typename F, typename N, typename V>
+		concept takes_exactly = has_exact_call<std::decay_t<F>, N, V> || has_exact_call<std::decay_t<F>, const N&, V>;
 
-		template <typename C, typename R, typename N, typename V>
-		struct value_parameter<R (C::*)(N, V) const> { using type = V; };
+		template <typename F, typename N, typename Value>
+		concept copies_value = !std::is_const_v<std::remove_reference_t<Value>> && takes_exactly<F, N, std::remove_cvref_t<Value>>;
 
-		template <typename C, typename R, typename N, typename V>
-		struct value_parameter<R (C::*)(N, V) noexcept> { using type = V; };
+		template <typename F, typename N, typename Value>
+		concept takes_value_as_it_is = takes_exactly<F, N, std::remove_cvref_t<Value>> || takes_exactly<F, N, Value> || takes_exactly<F, N, const std::remove_cvref_t<Value>&>;
 
-		template <typename C, typename R, typename N, typename V>
-		struct value_parameter<R (C::*)(N, V) const noexcept> { using type = V; };
+		template <typename F, typename N, typename Value>
+		concept returns_value = !std::is_void_v<std::invoke_result_t<F&, N, Value>>;
 
-		template <typename R, typename N, typename V>
-		struct value_parameter<R (*)(N, V)> { using type = V; };
-
-		template <typename R, typename N, typename V>
-		struct value_parameter<R (*)(N, V) noexcept> { using type = V; };
-
-		template <typename F>
-		struct visitor_signature {};
-
-		template <typename F>
-			requires requires { &F::operator(); }
-		struct visitor_signature<F> : value_parameter<decltype(&F::operator())> {};
-
-		template <typename F>
-			requires std::is_pointer_v<F>
-		struct visitor_signature<F> : value_parameter<F> {};
-
-		template <typename F, typename Value>
-		concept converts_value = requires { typename visitor_signature<std::decay_t<F>>::type; } && !std::same_as<std::remove_cvref_t<typename visitor_signature<std::decay_t<F>>::type>, std::remove_cvref_t<Value>>;
-
-		consteval std::string_view conversion_message(std::meta::info member, std::meta::info taken)
+		consteval std::string_view copy_message(std::meta::info member)
 		{
 			const std::string type(std::meta::display_string_of(std::meta::remove_cvref(std::meta::type_of(member))));
-			return std::define_static_string("multiform: the visitor takes the property '" + std::string(std::meta::display_string_of(member)) + "' of the type " + type + " as " + std::string(std::meta::display_string_of(std::meta::dealias(taken))) + ", so the value would be converted; take it as " + type + "&, const " + type + "& or auto&");
+			return std::define_static_string("multiform: the visitor takes the property '" + std::string(std::meta::display_string_of(member)) + "' by value, so a change made by the visitor would be lost; take it as " + type + "& or auto& to change it, as const " + type + "& or const auto& to read it");
+		}
+
+		consteval std::string_view signature_message(std::meta::info member)
+		{
+			const std::string type(std::meta::display_string_of(std::meta::remove_cvref(std::meta::type_of(member))));
+			return std::define_static_string("multiform: cannot tell how the visitor takes the property '" + std::string(std::meta::display_string_of(member)) + "' of the type " + type + ", so the value could be converted or copied unnoticed; write the visitor as a lambda or a function whose second parameter is " + type + "&, const " + type + "&, auto& or const auto& and which has no further parameters");
+		}
+
+		consteval std::string_view result_message(std::meta::info member, std::meta::info result)
+		{
+			return std::define_static_string("multiform: the visitor returns " + std::string(std::meta::display_string_of(std::meta::dealias(result))) + " for the property '" + std::string(std::meta::display_string_of(member)) + "', and the result would be ignored: a visit cannot be stopped or report an error this way; return nothing and keep the outcome in the visitor");
+		}
+
+		consteval std::string_view no_properties_message(std::meta::info type)
+		{
+			return std::define_static_string("multiform: '" + std::string(std::meta::display_string_of(std::meta::dealias(type))) + "' has no properties, so nothing would be visited; mark its fields with mf::property, or pass the object that holds the properties if this one only wraps it");
 		}
 
 		consteval bool is_property(std::meta::info member)
@@ -375,9 +377,22 @@ namespace multiform
 	template <typename T, auto filter = all>
 	inline constexpr std::size_t property_count = properties_of<T, std::remove_cv_t<decltype(filter)>>().size();
 
+	namespace detail
+	{
+		consteval bool is_visited_as_nothing(std::meta::info entity)
+		{
+			const std::meta::info type = std::meta::dealias(entity);
+			return std::meta::is_class_type(type) && !has_annotation<properties_t>(type) && collect_all_properties(type).empty();
+		}
+	}
+
 	template <typename T, typename F, typename Filter = all_t>
 	constexpr void for_each_property(T&& object, F&& visit, Filter = {})
 	{
+		if constexpr (detail::is_visited_as_nothing(^^std::remove_cvref_t<T>))
+		{
+			static_assert(false, detail::no_properties_message(^^std::remove_cvref_t<T>));
+		}
 		template for (constexpr auto member : properties_of<std::remove_cvref_t<T>, Filter>())
 		{
 			using value_type = decltype((object.[:member:]));
@@ -385,9 +400,17 @@ namespace multiform
 			{
 				static_assert(false, detail::visitor_message(member, ^^value_type));
 			}
-			else if constexpr (detail::converts_value<F, value_type>)
+			else if constexpr (detail::returns_value<F, std::string_view, value_type>)
 			{
-				static_assert(false, detail::conversion_message(member, ^^typename detail::visitor_signature<std::decay_t<F>>::type));
+				static_assert(false, detail::result_message(member, ^^std::invoke_result_t<F&, std::string_view, value_type>));
+			}
+			else if constexpr (detail::copies_value<F, std::string_view, value_type>)
+			{
+				static_assert(false, detail::copy_message(member));
+			}
+			else if constexpr (!detail::takes_value_as_it_is<F, std::string_view, value_type>)
+			{
+				static_assert(false, detail::signature_message(member));
 			}
 			else
 			{
@@ -399,6 +422,10 @@ namespace multiform
 	template <typename T, typename F, typename Filter = all_t>
 	constexpr void for_each_property_info(T&& object, F&& visit, Filter = {})
 	{
+		if constexpr (detail::is_visited_as_nothing(^^std::remove_cvref_t<T>))
+		{
+			static_assert(false, detail::no_properties_message(^^std::remove_cvref_t<T>));
+		}
 		template for (constexpr auto member : properties_of<std::remove_cvref_t<T>, Filter>())
 		{
 			using value_type = decltype((object.[:member:]));
@@ -406,9 +433,17 @@ namespace multiform
 			{
 				static_assert(false, detail::info_visitor_message(member, ^^value_type));
 			}
-			else if constexpr (detail::converts_value<F, value_type>)
+			else if constexpr (detail::returns_value<F, property_info<member>, value_type>)
 			{
-				static_assert(false, detail::conversion_message(member, ^^typename detail::visitor_signature<std::decay_t<F>>::type));
+				static_assert(false, detail::result_message(member, ^^std::invoke_result_t<F&, property_info<member>, value_type>));
+			}
+			else if constexpr (detail::copies_value<F, property_info<member>, value_type>)
+			{
+				static_assert(false, detail::copy_message(member));
+			}
+			else if constexpr (!detail::takes_value_as_it_is<F, property_info<member>, value_type>)
+			{
+				static_assert(false, detail::signature_message(member));
 			}
 			else
 			{

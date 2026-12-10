@@ -2,6 +2,7 @@
 
 #include <multiform/core/naming.h>
 
+#include <algorithm>
 #include <array>
 #include <concepts>
 #include <cstddef>
@@ -12,6 +13,7 @@
 #include <string_view>
 #include <type_traits>
 #include <utility>
+#include <vector>
 
 namespace multiform::enums
 {
@@ -172,11 +174,42 @@ namespace multiform::enums
 		}
 	}
 
+	namespace detail
+	{
+		template <typename E>
+		consteval bool check_unique_values()
+		{
+			const auto enumerators = std::meta::enumerators_of(^^E);
+			std::vector<std::size_t> order(enumerators.size());
+			for (std::size_t index = 0; index < order.size(); ++index)
+			{
+				order[index] = index;
+			}
+			const auto& all = values<E>;
+			std::ranges::sort(order, [&all](std::size_t left, std::size_t right)
+			{
+				return std::to_underlying(all[left]) < std::to_underlying(all[right]) || (std::to_underlying(all[left]) == std::to_underlying(all[right]) && left < right);
+			});
+			for (std::size_t index = 1; index < order.size(); ++index)
+			{
+				if (std::to_underlying(all[order[index - 1]]) == std::to_underlying(all[order[index]]))
+				{
+					multiform::detail::fail(enumerators[order[index]], "has the same value as the enumerator '" + std::string(std::meta::identifier_of(enumerators[order[index - 1]])) + "', so enums::to_string cannot tell which name to return; it needs an enum whose enumerators all have different values");
+				}
+			}
+			return true;
+		}
+
+		template <typename E>
+		inline constexpr bool has_unique_values = check_unique_values<E>();
+	}
+
 	template <typename E>
 	[[nodiscard]] constexpr std::optional<std::string_view> to_string(E value) noexcept
 	{
 		if constexpr (std::is_enum_v<E>)
 		{
+			static_cast<void>(detail::has_unique_values<std::remove_cv_t<E>>);
 			for (std::size_t index = 0; index < count<E>; ++index)
 			{
 				if (std::to_underlying(values<E>[index]) == std::to_underlying(value))

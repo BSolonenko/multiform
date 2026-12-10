@@ -32,9 +32,9 @@ Principles:
 
 **An operation that is not supported is better than an operation that silently gives a wrong result.**
 
-Every change to the library, by a person or by an AI agent, is reviewed with one question: **can this code compile, run without an error and still give a wrong result?** If it can, the possibility is removed, or the limit is written down in Known limitations.
+Every change to the library, by a person or by an AI agent, is reviewed with one question: **can this code compile, run without an error and still give a wrong result?** If it can, the possibility is removed: the case becomes a compile error, or the interface changes so that the wrong use cannot be written, or the feature is taken out. **Writing a silent error down does not fix it.** Only a limit of the language itself, which the library cannot control, is written down in Known limitations.
 
-What the library cannot check is listed under Known limitations, "Behaviour to keep in mind".
+Such limits are listed under Known limitations, "Limits of the language", each with the reason why no check is possible.
 
 ## Modules
 
@@ -105,7 +105,7 @@ int main()
 | visit with the description of the property | `mf::for_each_property_info(object, [](auto property, auto& value) {...})` |
 | the list itself | `mf::properties_of<T>()`, `mf::property_count<T, filter>` |
 | enums | `mf::enums::values<E>`, `names<E>`, `count<E>`, `to_string`, `from_string<E>`, `contains`, `enumerator_name_of` |
-| types | `mf::info_of<T>` (name, abstract, default constructible, bases, `derives_from`), `mf::type_name_v<T>` |
+| types | `mf::info_of<T>` (name, abstract, bases, `derives_from`), `mf::type_name_v<T>` |
 
 ### Reading other annotations of a property
 
@@ -174,11 +174,16 @@ Rejected as mistakes:
 - an annotation in the wrong place: `mf::properties` on a field, `mf::property` or a group on a class, `mf::rename` on a type, `mf::type_name` on a field, any of them on a static member or a function;
 - something that is not an annotation used as one: a filter, a type derived from `mf::rename`, `mf::type_name` or `mf::properties_t`;
 - `mf::rename` on a field that is not a property;
-- `mf::type_name` or `mf::rename` given twice on one entity, also with the same value; an empty name, a name with a zero character, a type name with an empty part (`.a`, `a.`, `a..b`);
+- `mf::type_name` or `mf::rename` given twice on one entity, also with the same value; an empty name, a name with a zero character, a name given as a character array without the final zero, a type name with an empty part (`.a`, `a.`, `a..b`);
 - an annotation of the library on an alias, on a base class in the list of bases, or on a member of an anonymous union where it does not belong;
 - two properties of one type, bases included, or two enumerators of one enum with the same name;
 - `info_of`, `properties_of`, `type_name_of`, `enums::` used with a type of the wrong kind, `info_of<const T>`;
-- a filter without `accepts`, a group used where a filter is needed (`!mf::save`), a visitor that cannot take one of the properties.
+- a filter without `accepts`, a group used where a filter is needed (`!mf::save`), a visitor that cannot take one of the properties;
+- `for_each_property` and `for_each_property_info` for a type that has no properties at all, such as an unmarked class or a wrapper like `std::optional<T>` passed instead of the object inside. A filter that selects nothing is not an error;
+- a visitor that returns a value: the result would be ignored, so a visit cannot be stopped or report an error this way;
+- a visitor that takes the property of a modifiable object by value, also a generic one (`auto value`): a change would be lost. Write `T&` or `auto&` to change the value, `const T&` or `const auto&` to read it. By value is allowed for a const object;
+- a visitor whose way of taking the value cannot be checked: a parameter of another type, which would convert the value (`int` for a `double` property), further parameters, or a callable without its own `operator()` such as the result of `std::bind_front` or `std::ref`. The visitor is a lambda, a function or a function object whose second parameter is exactly the type of the property;
+- `enums::to_string` for an enum in which two enumerators have one value: there would be two names for the value.
 
 Annotations of a class and its members are checked when its properties or its `info_of` are used. `type_name_v` alone checks only the class itself and its namespaces.
 
@@ -186,40 +191,39 @@ Templates work as bases, as holders of properties and in `info_of`: `property_co
 
 Filters are objects without data, and selection depends only on their types: `mf::only<mf::save>`, `mf::property_count<T, mf::only<mf::save>>`, `mf::for_each_property(object, visitor, mf::only<mf::save>)`. A filter or a group with data members is rejected; a filter that needs a value takes it as a template parameter (`version_filter<2>`). Passing a type where the object is expected (`mf::only<mf::save_t>`, `property_count<T, mf::all_t>`) is a plain `type/value mismatch` error from the compiler; the library cannot replace it.
 
-Behaviour to keep in mind:
+Limits of the language. In these cases a program can compile and still not do what was meant, and the library has no way to detect it:
+
+- An annotation on an alias (`using a [[=mf::type_name("x")]] = T;`) is rejected by `type_name_of(^^a)`, but it cannot be seen through a template argument or through a second alias: `type_name_v<a>` silently names `T`. Put the annotation on the type. Reason: a template argument is the type itself, and the alias is gone before the library can see it.
+- An inline namespace is part of the type name: `lib::v2::item` is `lib.v2.item`, and moving `inline` to `v3` renames the types. The language does not let the library tell an inline namespace from an ordinary one. For the same reason some types of the standard library get names with internal parts, such as `std.filesystem.__cxx11.path`; give stable names with `mf::type_name`.
+- **Type names are not checked for uniqueness.** Two types can be given one `mf::type_name`, and `mf::type_name("a.b")` on one type equals the name of `b` nested in a class named `a`. The identity of a type is `info_of<T>`, not its name; anything that looks types up by name must check uniqueness itself. Reason: the library sees one type at a time and has no way to list the types of a program.
+- **A type is identified by the address of `info_of<T>`.** That is one object per type inside one program image. Across shared libraries each image may have its own copy, so do not compare descriptions that come from different images. `type_info` cannot be created or copied through the public interface. For the same reason `derives_from` between descriptions of different images is `false`. Reason: how a program is split into images is decided by the linker and is not visible at compile time. Do not specialize `info_of` and do not use the names in `multiform::detail`.
+- **`[[mf::property]]` without `=` is an attribute, not an annotation, and the compiler ignores it.** Built through CMake this is a compile error: `multiform::core` passes `-Werror=attributes` to every target that links it. The option `MULTIFORM_STRICT_ATTRIBUTES=OFF` turns that off, and a project that does not use CMake must pass the flag itself; without it the compiler only warns and the field is silently not a property. Vendor attributes of other libraries are let through with `-Wno-attributes=vendor::`.
+- **Annotations on a template itself are not checked.** The library sees them only on a specialization that is used; a member template with a misplaced annotation is never reported. Reason: the compiler gives no annotations for a template, only for its specializations.
+- Annotations of every declaration of an entity are added together, so a second declaration with another `mf::type_name` is reported only where both are visible. A `mf::type_name` on a declaration that only some source files see gives `info_of<T>` different names in different source files, which breaks the one definition rule without a diagnostic; put the annotation on the definition of the type. Reason: the annotations of all declarations arrive merged, and other source files are not visible.
+
+Defined behaviour to keep in mind. Nothing here is silent; these are the rules as they are:
 
 - **`info_of<D>.derives_from(info_of<B>)` answers one question:** is there a path of public inheritance from `D` to `B`; a type derives from itself. It does not check that the conversion is unambiguous, so for a class that reaches `B` twice without `virtual` it is `true` although `static_cast` would not compile; do not use it as a licence to cast. It follows every path, so its cost grows with the number of paths, not of classes.
 - **`for_each_property` uses the static type.** Called through a reference to a base class it visits the properties of the base only. The visitor always gets the property as an lvalue, also when the object was passed as a temporary.
 - `mf::type_name` on a class is also the prefix of the names of its nested types.
-- An annotation on an alias (`using a [[=mf::type_name("x")]] = T;`) is rejected by `type_name_of(^^a)`, but it cannot be seen through a template argument or through a second alias: `type_name_v<a>` silently names `T`. Put the annotation on the type.
 - A field of a struct type is a property only if the field itself is marked; marks inside the field's type do not make the field a property.
 - Only public bases are listed in `type_info::bases` and seen by `derives_from`. Properties of private and protected bases are still properties of the object.
 - **`mf::only` and `mf::except` select by the type of the group, not by its value.** A group used there must be an empty type. A group with data can still mark a field and be read with `annotation_of`, but it is rejected in `mf::only` and `mf::except`. `mf::only<mf::property>` selects every property, also the ones made by `mf::properties` on the class. To select by a value of an annotation write a filter with `accepts`.
 - Property names are unique in the whole type, bases included, whatever the filter: two properties with one name are an error even when they are in different groups and are never requested together.
-- Enums are checked as far as the operation needs: `count`, `values` and `contains` check the annotations of the enum and of every enumerator, and only `names`, `to_string` and `from_string` also require the names to be unique. `enumerator_name_of` checks the enum and the one enumerator it is given.
-- `enums::to_string` returns `std::optional<std::string_view>`: it is empty for a value that is not an enumerator. When two enumerators have one value it returns the name of the first, so `from_string` followed by `to_string` can give another name than the one that was read.
+- Enums are checked as far as the operation needs: `count`, `values` and `contains` check the annotations of the enum and of every enumerator; `names`, `to_string` and `from_string` also require the names to be unique, and `to_string` requires the values to be unique. `enumerator_name_of` checks the enum and the one enumerator it is given.
+- `enums::to_string` returns `std::optional<std::string_view>`: it is empty for a value that is not an enumerator.
 - `enums::contains<E>(number)` compares the number with the values of the enumerators as numbers, whatever the two integer types are: `contains<E>(-1)` is `false` for an enum whose largest value is `4294967295u`. `bool`, a value of another enum and a number wider than `std::uintmax_t` are rejected.
 - Enumerator names are compared with each other only where `mf::rename` is used. An enum with about a thousand renamed enumerators can reach the limit of the compiler for constant evaluation; the compiler then stops with an error that names `-fconstexpr-ops-limit`.
-- An inline namespace is part of the type name: `lib::v2::item` is `lib.v2.item`, and moving `inline` to `v3` renames the types. The language does not let the library tell an inline namespace from an ordinary one. For the same reason some types of the standard library get names with internal parts, such as `std.filesystem.__cxx11.path`; give stable names with `mf::type_name`.
-- **Type names are not checked for uniqueness.** Two types can be given one `mf::type_name`, and `mf::type_name("a.b")` on one type equals the name of `b` nested in a class named `a`. The identity of a type is `info_of<T>`, not its name; anything that looks types up by name must check uniqueness itself.
 - **`mf::properties` is for classes whose fields are all public.** A private or protected field in such a class is a compile error, so a field added later cannot become a property unnoticed. A private field is made a property one by one with `mf::property` or a group.
 - **`mf::except` and `mf::all` take in every property added later.** For data that leaves the program (files, network) select with `mf::only<group>`, so a new field is not sent until it is marked.
-- **The visitor takes the value by reference.** A visitor with a fixed parameter type must name the type of the property: `int` for a `double` property is a compile error, because the value would be converted. A generic visitor cannot be checked this way: `auto value` compiles and gets a copy, so write `auto&` or `const auto&`.
-- The value returned by the visitor is ignored; `return false` does not stop the visit.
-- **A class without properties is visited as nothing.** `for_each_property` on an unmarked class, or on a wrapper such as `std::optional<T>` instead of the object inside, calls the visitor zero times and is not an error.
 - On a const object the values are const, except a `mutable` field and the target of a reference field, which stay writable as in the language.
 - `mf::properties` covers the non-static fields of its own class only: static members are not properties, and a derived class does not inherit the mark.
 - A group derived from another group belongs to both: a field marked with `quick_t : mf::save_t` is selected by `mf::only<mf::save>`.
 - `mf::property_info<member>` exists only for a property; for any other member it is a compile error.
 - `annotation_of<A>` is an error when the entity has more than one annotation of the type `A`; `all_annotations_of<A>` returns every one.
-- A type whose default constructor or destructor is private is described as not default constructible, even if a friend could create it.
-- **Do not use `info_of<T>` inside the definition of `T`.** In a default member initializer, a default argument or a `noexcept` of `T` itself the class is complete for the compiler, but its default member initializers are not read yet, so `default_constructible` is silently `false` for a class that is default constructible, for the whole program. The library cannot detect this place. It does reject `info_of` of a nested class used before the end of the enclosing class. Inside the body of a member function `info_of<T>` is correct.
+- `type_info` does not say whether a type is default constructible. That answer depends on where in the program it is first asked: inside the definition of the class the compiler can still give `false` for a class that is default constructible. A module that creates objects must check it itself at the place where the type is registered.
 - `type_list::operator[]` with an index out of range ends the program with `std::terminate` in every build configuration; in a constant expression it is a compile error.
 - A chain of inheritance of about 250 levels reaches the constant evaluation depth of the compiler in `info_of`; the compiler stops with an error that names `-fconstexpr-depth`.
-- **A type is identified by the address of `info_of<T>`.** That is one object per type inside one program image. Across shared libraries each image may have its own copy, so do not compare descriptions that come from different images. `type_info` cannot be created or copied through the public interface. Do not specialize `info_of` and do not use the names in `multiform::detail`.
-- **`[[mf::property]]` without `=` is an attribute, not an annotation, and the compiler ignores it.** Built through CMake this is a compile error: `multiform::core` passes `-Werror=attributes` to every target that links it. The option `MULTIFORM_STRICT_ATTRIBUTES=OFF` turns that off, and a project that does not use CMake must pass the flag itself; without it the compiler only warns and the field is silently not a property. Vendor attributes of other libraries are let through with `-Wno-attributes=vendor::`.
-- **Annotations on a template itself are not checked.** The library sees them only on a specialization that is used; a member template with a misplaced annotation is never reported.
-- Annotations of every declaration of an entity are added together, so a second declaration with another `mf::type_name` is reported only where both are visible. A `mf::type_name` on a declaration that only some source files see gives `info_of<T>` different names in different source files, which breaks the one definition rule without a diagnostic; put the annotation on the definition of the type.
 - `<multiform/core.h>` declares the alias `mf` in the global namespace; a project with its own global `mf` namespace or alias includes the individual headers instead. The messages of the library always spell the names as `mf::`, also when the alias is not declared.
 
 Toolchain:

@@ -589,6 +589,38 @@ namespace properties_shape_test
 		return sum;
 	}
 
+	struct without_properties
+	{
+		int value = 0;
+	};
+
+	struct [[=mf::properties]] marked_and_empty {};
+
+	struct only_inherited : properties_test::point {};
+
+	template <typename... Calls>
+	struct overloaded_calls : Calls...
+	{
+		using Calls::operator()...;
+	};
+
+	struct static_call
+	{
+		static void operator()(std::string_view, const int&) {}
+	};
+
+	struct mutable_call
+	{
+		void operator()(std::string_view, int&) noexcept {}
+	};
+
+	inline constexpr auto takes_a_copy_of_anything = [](auto, auto) {};
+	inline constexpr auto changes_anything = [](std::string_view, auto&) {};
+	inline constexpr auto changes_anything_by_name = [](const auto&, auto&&) {};
+	inline constexpr auto takes_one_more = [](std::string_view, int&, int = 0) {};
+	inline constexpr auto returns_a_flag = [](std::string_view, int&) { return true; };
+	inline constexpr overloaded_calls overloaded_by_value{ [](std::string_view, int) {}, [](std::string_view, double&) {} };
+	inline constexpr overloaded_calls overloaded_by_reference{ [](std::string_view, int&) {}, [](std::string_view, double&) {} };
 	inline constexpr auto takes_int = [](std::string_view, int) {};
 	inline constexpr auto takes_const_int_ref = [](std::string_view, const int&) {};
 	inline constexpr auto takes_anything = [](std::string_view, const auto&) {};
@@ -612,14 +644,41 @@ static_assert(mf::property_count<properties_shape_test::in_unnamed_namespace> ==
 static_assert(mf::property_count<const properties_shape_test::flexible> == 2);
 static_assert(properties_shape_test::sum_at_compile_time() == 7);
 
-static_assert(!mf::detail::converts_value<decltype(properties_shape_test::takes_int), int&>);
-static_assert(!mf::detail::converts_value<decltype(properties_shape_test::takes_int), const int&>);
-static_assert(mf::detail::converts_value<decltype(properties_shape_test::takes_int), double&>);
-static_assert(mf::detail::converts_value<decltype(properties_shape_test::takes_const_int_ref), double&>);
-static_assert(mf::detail::converts_value<decltype(properties_shape_test::takes_int), bool&>);
-static_assert(!mf::detail::converts_value<decltype(properties_shape_test::takes_anything), double&>);
-static_assert(mf::detail::converts_value<decltype(properties_shape_test::function_taking_long), int&>);
-static_assert(!mf::detail::converts_value<decltype(properties_shape_test::function_taking_long), long&>);
+static_assert(mf::detail::copies_value<decltype(properties_shape_test::takes_int), std::string_view, int&>);
+static_assert(!mf::detail::copies_value<decltype(properties_shape_test::takes_int), std::string_view, const int&>);
+static_assert(!mf::detail::copies_value<decltype(properties_shape_test::takes_const_int_ref), std::string_view, int&>);
+static_assert(!mf::detail::copies_value<decltype(properties_shape_test::takes_anything), std::string_view, int&>);
+static_assert(mf::detail::copies_value<decltype(properties_shape_test::takes_a_copy_of_anything), std::string_view, int&>);
+static_assert(mf::detail::copies_value<decltype(properties_shape_test::takes_a_copy_of_anything), int, double&>);
+static_assert(mf::detail::copies_value<decltype(properties_shape_test::overloaded_by_value), std::string_view, int&>);
+static_assert(mf::detail::copies_value<decltype(&properties_shape_test::function_taking_long), std::string_view, long&>);
+
+static_assert(mf::detail::takes_value_as_it_is<decltype(properties_shape_test::takes_int), std::string_view, const int&>);
+static_assert(mf::detail::takes_value_as_it_is<decltype(properties_shape_test::takes_const_int_ref), std::string_view, int&>);
+static_assert(mf::detail::takes_value_as_it_is<decltype(properties_shape_test::takes_anything), std::string_view, double&>);
+static_assert(mf::detail::takes_value_as_it_is<decltype(properties_shape_test::changes_anything), std::string_view, double&>);
+static_assert(mf::detail::takes_value_as_it_is<decltype(properties_shape_test::changes_anything), std::string_view, const double&>);
+static_assert(mf::detail::takes_value_as_it_is<decltype(properties_shape_test::changes_anything_by_name), std::string_view, int&>);
+static_assert(mf::detail::takes_value_as_it_is<decltype(properties_shape_test::overloaded_by_reference), std::string_view, double&>);
+static_assert(mf::detail::takes_value_as_it_is<decltype(&properties_shape_test::function_taking_long), std::string_view, const long&>);
+static_assert(mf::detail::takes_value_as_it_is<properties_shape_test::static_call, std::string_view, int&>);
+static_assert(mf::detail::takes_value_as_it_is<properties_shape_test::mutable_call, std::string_view, int&>);
+
+static_assert(!mf::detail::takes_value_as_it_is<decltype(properties_shape_test::takes_int), std::string_view, double&>);
+static_assert(!mf::detail::takes_value_as_it_is<decltype(properties_shape_test::takes_const_int_ref), std::string_view, double&>);
+static_assert(!mf::detail::takes_value_as_it_is<decltype(properties_shape_test::takes_int), std::string_view, bool&>);
+static_assert(!mf::detail::takes_value_as_it_is<decltype(&properties_shape_test::function_taking_long), std::string_view, int&>);
+static_assert(!mf::detail::takes_value_as_it_is<decltype(properties_shape_test::overloaded_by_value), std::string_view, short&>);
+static_assert(!mf::detail::takes_value_as_it_is<decltype(properties_shape_test::takes_one_more), std::string_view, int&>);
+
+static_assert(mf::detail::returns_value<decltype(properties_shape_test::returns_a_flag), std::string_view, int&>);
+static_assert(!mf::detail::returns_value<decltype(properties_shape_test::takes_anything), std::string_view, int&>);
+
+static_assert(mf::detail::is_visited_as_nothing(^^properties_shape_test::without_properties));
+static_assert(!mf::detail::is_visited_as_nothing(^^properties_shape_test::marked_and_empty));
+static_assert(!mf::detail::is_visited_as_nothing(^^properties_shape_test::only_inherited));
+static_assert(!mf::detail::is_visited_as_nothing(^^properties_test::point));
+static_assert(mf::property_count<properties_shape_test::without_properties> == 0);
 
 static_assert(mf::detail::is_property(^^property_info_test::gauge::m_health));
 static_assert(mf::detail::is_property(^^properties_test::point::x));

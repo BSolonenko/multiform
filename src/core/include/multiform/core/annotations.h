@@ -27,26 +27,35 @@ namespace multiform
 			}
 			return std::define_static_string(text);
 		}
+
+		consteval std::string_view literal_text(std::string_view annotation, const char* text, std::size_t size)
+		{
+			if (text[size - 1] != '\0')
+			{
+				fail(std::string(annotation) + " got a character array that does not end with a zero character, so its last character would be dropped; pass a string literal or a std::string_view");
+			}
+			return std::string_view(text, size - 1);
+		}
 	}
 
 	struct type_name
 	{
-		const char* value;
+		const char* const value;
 
 		consteval type_name(std::string_view text) : value(detail::checked_name("mf::type_name", text)) {}
 
 		template <std::size_t N>
-		consteval type_name(const char (&text)[N]) : type_name(std::string_view(text, N - 1)) {}
+		consteval type_name(const char (&text)[N]) : type_name(detail::literal_text("mf::type_name", text, N)) {}
 	};
 
 	struct rename
 	{
-		const char* value;
+		const char* const value;
 
 		consteval rename(std::string_view text) : value(detail::checked_name("mf::rename", text)) {}
 
 		template <std::size_t N>
-		consteval rename(const char (&text)[N]) : rename(std::string_view(text, N - 1)) {}
+		consteval rename(const char (&text)[N]) : rename(detail::literal_text("mf::rename", text, N)) {}
 	};
 
 	struct property_t {};

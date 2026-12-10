@@ -29,16 +29,6 @@ namespace type_info_test
 	};
 
 	struct unrelated {};
-
-	struct needs_argument
-	{
-		explicit needs_argument(int) {}
-	};
-
-	class private_constructor
-	{
-		private_constructor() = default;
-	};
 }
 
 static_assert(!std::is_copy_constructible_v<mf::type_info>);
@@ -117,11 +107,6 @@ static_assert(&mf::info_of<type_info_test::player>.bases[1] == &mf::info_of<type
 static_assert(mf::info_of<type_info_test::base>.abstract);
 static_assert(!mf::info_of<type_info_test::player>.abstract);
 
-static_assert(mf::info_of<type_info_test::player>.default_constructible);
-static_assert(mf::info_of<type_info_test::unrelated>.default_constructible);
-static_assert(!mf::info_of<type_info_test::base>.default_constructible);
-static_assert(!mf::info_of<type_info_test::needs_argument>.default_constructible);
-static_assert(!mf::info_of<type_info_test::private_constructor>.default_constructible);
 
 static_assert(mf::info_of<type_info_test::player>.derives_from(mf::info_of<type_info_test::player>));
 static_assert(mf::info_of<type_info_test::player>.derives_from(mf::info_of<type_info_test::base>));
@@ -162,51 +147,11 @@ namespace type_info_shape_test
 	{
 		struct inner
 		{
-			int value = 0;
+			virtual ~inner() = default;
+			virtual void run() = 0;
 		};
 
-		static constexpr bool inner_is_described_inside = type_info_test::is_described(^^inner);
-	};
-
-	struct deleted_constructor
-	{
-		deleted_constructor() = delete;
-	};
-
-	class protected_constructor
-	{
-	protected:
-		protected_constructor() = default;
-	};
-
-	struct const_member
-	{
-		const int value;
-	};
-
-	struct reference_member
-	{
-		int& value;
-	};
-
-	class private_destructor
-	{
-		~private_destructor() = default;
-	};
-
-	struct explicit_constructor
-	{
-		explicit explicit_constructor() = default;
-	};
-
-	struct default_arguments
-	{
-		default_arguments(int = 0) {}
-	};
-
-	struct aggregate
-	{
-		int value = 1;
+		static constexpr bool inner_is_abstract_inside = mf::info_of<inner>.abstract;
 	};
 
 	struct abstract_child : type_info_test::base {};
@@ -240,22 +185,13 @@ static_assert(!type_info_test::is_described(^^type_info_shape_test::const_root))
 static_assert(!type_info_test::is_described(^^type_info_shape_test::named_twice));
 static_assert(!type_info_test::is_described(^^type_info_shape_test::named_template<int>));
 static_assert(!type_info_test::is_described(^^named_in_unnamed_namespace));
-static_assert(!type_info_shape_test::outer::inner_is_described_inside);
-static_assert(type_info_test::is_described(^^type_info_shape_test::outer::inner));
-static_assert(mf::info_of<type_info_shape_test::outer::inner>.default_constructible);
+static_assert(type_info_shape_test::outer::inner_is_abstract_inside);
+static_assert(mf::info_of<type_info_shape_test::outer::inner>.abstract);
 
 static_assert(mf::info_of<type_info_shape_test::named>.name == "shapes.named");
 static_assert(mf::info_of<type_info_shape_test::named::inner>.name == "shapes.named.inner");
 static_assert(mf::info_of<in_unnamed_namespace>.name.empty());
 
-static_assert(!mf::info_of<type_info_shape_test::deleted_constructor>.default_constructible);
-static_assert(!mf::info_of<type_info_shape_test::protected_constructor>.default_constructible);
-static_assert(!mf::info_of<type_info_shape_test::const_member>.default_constructible);
-static_assert(!mf::info_of<type_info_shape_test::reference_member>.default_constructible);
-static_assert(!mf::info_of<type_info_shape_test::private_destructor>.default_constructible);
-static_assert(mf::info_of<type_info_shape_test::explicit_constructor>.default_constructible);
-static_assert(mf::info_of<type_info_shape_test::default_arguments>.default_constructible);
-static_assert(mf::info_of<type_info_shape_test::aggregate>.default_constructible);
 static_assert(mf::info_of<type_info_shape_test::abstract_child>.abstract);
 static_assert(!mf::info_of<type_info_shape_test::final_child>.abstract);
 
@@ -273,7 +209,6 @@ TEST(type_info, has_no_name_for_a_type_declared_in_a_function)
 {
 	struct local {};
 	EXPECT_TRUE(mf::info_of<local>.name.empty());
-	EXPECT_TRUE(mf::info_of<local>.default_constructible);
 }
 
 TEST(type_info, derives_from_works_at_run_time)

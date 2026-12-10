@@ -152,6 +152,29 @@ namespace annotation_rules_test
 		}
 	}
 
+	consteval bool is_array_without_zero_rejected()
+	{
+		const char text[3] = { 'a', 'b', 'c' };
+		int rejected = 0;
+		try
+		{
+			static_cast<void>(mf::rename(text));
+		}
+		catch (const std::meta::exception&)
+		{
+			++rejected;
+		}
+		try
+		{
+			static_cast<void>(mf::type_name(text));
+		}
+		catch (const std::meta::exception&)
+		{
+			++rejected;
+		}
+		return rejected == 2 && std::string_view(mf::rename(std::string_view(text, 3)).value) == "abc";
+	}
+
 	consteval bool is_literal_with_zero_rejected()
 	{
 		try
@@ -238,6 +261,11 @@ namespace annotation_rules_test
 
 static_assert(annotation_rules_test::is_name_rejected(std::string_view("a\0b", 3)));
 static_assert(annotation_rules_test::is_literal_with_zero_rejected());
+static_assert(annotation_rules_test::is_array_without_zero_rejected());
+static_assert(std::is_const_v<decltype(mf::rename::value)>);
+static_assert(std::is_const_v<decltype(mf::type_name::value)>);
+static_assert(!std::is_copy_assignable_v<mf::rename>);
+static_assert(!std::is_copy_assignable_v<mf::type_name>);
 static_assert(!annotation_rules_test::is_name_rejected("plain"));
 
 static_assert(!annotation_rules_test::is_class_rejected(^^annotation_rules_test::good));

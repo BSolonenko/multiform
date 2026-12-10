@@ -224,6 +224,20 @@ namespace enums_check_test
 	}
 
 	template <typename E>
+	consteval bool are_values_rejected()
+	{
+		try
+		{
+			static_cast<void>(mf::enums::detail::check_unique_values<E>());
+			return false;
+		}
+		catch (const std::meta::exception& error)
+		{
+			return std::string_view(error.what()).starts_with("multiform: ");
+		}
+	}
+
+	template <typename E>
 	consteval bool are_names_rejected()
 	{
 		try
@@ -257,7 +271,10 @@ static_assert(!enums_check_test::are_names_rejected<enums_test::mode>());
 static_assert(mf::enums::to_string(enums_check_test::swapped_names::first) == "second");
 
 static_assert(mf::enums::count<enums_check_test::same_value> == 2);
-static_assert(mf::enums::to_string(enums_check_test::same_value::second) == "first");
+static_assert(enums_check_test::are_values_rejected<enums_check_test::same_value>());
+static_assert(!enums_check_test::are_values_rejected<enums_test::mode>());
+static_assert(!enums_check_test::are_values_rejected<enums_test::empty>());
+static_assert(mf::enums::contains(enums_check_test::same_value::second));
 static_assert(mf::enums::from_string<enums_check_test::same_value>("second") == enums_check_test::same_value::second);
 
 static_assert(mf::enums::contains<enums_check_test::flag>(1));
