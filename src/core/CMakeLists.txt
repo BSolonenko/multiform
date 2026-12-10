@@ -5,4 +5,5 @@ multiform_add_library(core
 		tests/test_properties.cpp
 		tests/test_enums.cpp
 		tests/test_type_info.cpp
+		tests/test_core.cpp
 )

@@ -36,7 +36,64 @@ Every change to the library, by a person or by an AI agent, is reviewed with one
 
 What the library cannot check is listed under Known limitations, "Behaviour to keep in mind".
 
+## Modules
+
+| Module | Header | Contents |
+|---|---|---|
+| Core | `<multiform/core.h>` | annotations, property lists with bases, names, enums, `type_info` with base types |
+
+Namespace `multiform`. The module header `<multiform/core.h>` also declares the short alias `mf`; the individual headers do not. The header of a module is `<multiform/[module].h>`; its parts are `<multiform/[module]/[header].h>`.
+
 ## Quick start
+
+```cpp
+#include <multiform/core.h>
+
+#include <iostream>
+#include <string>
+#include <string_view>
+
+namespace game
+{
+	enum class team { red, blue };
+
+	struct entity
+	{
+		[[=mf::save]] int id = 7;
+	};
+
+	struct player : entity
+	{
+		[[=mf::property]] std::string m_name = "Ada";
+		[[=mf::save, =mf::rename("hp")]] int m_health = 100;
+		[[=mf::config]] double m_speed = 4.5;
+		int m_frame_cache = 0;
+	};
+}
+
+int main()
+{
+	game::player player;
+	const auto print = [](std::string_view name, const auto& value)
+	{
+		std::cout << name << " = " << value << '\n';
+	};
+
+	mf::for_each_property(player, print);                        // id, name, hp, speed
+	mf::for_each_property(player, print, mf::only<mf::save>);    // id, hp
+	mf::for_each_property(player, print, !mf::only<mf::save>);   // name, speed
+
+	const mf::type_info& info = mf::info_of<game::player>;
+	std::cout << info.name << '\n';                              // game.player
+	std::cout << info.derives_from(mf::info_of<game::entity>) << '\n';   // 1
+
+	std::cout << *mf::enums::to_string(game::team::blue) << '\n';     // blue; to_string returns an optional
+	if (const auto parsed = mf::enums::from_string<game::team>("red"))   // optional<team>
+	{
+		std::cout << *mf::enums::to_string(*parsed) << '\n';         // red
+	}
+}
+```
 
 | What | How |
 |---|---|
@@ -163,6 +220,7 @@ Behaviour to keep in mind:
 - **`[[mf::property]]` without `=` is an attribute, not an annotation, and the compiler ignores it.** Built through CMake this is a compile error: `multiform::core` passes `-Werror=attributes` to every target that links it. The option `MULTIFORM_STRICT_ATTRIBUTES=OFF` turns that off, and a project that does not use CMake must pass the flag itself; without it the compiler only warns and the field is silently not a property. Vendor attributes of other libraries are let through with `-Wno-attributes=vendor::`.
 - **Annotations on a template itself are not checked.** The library sees them only on a specialization that is used; a member template with a misplaced annotation is never reported.
 - Annotations of every declaration of an entity are added together, so a second declaration with another `mf::type_name` is reported only where both are visible. A `mf::type_name` on a declaration that only some source files see gives `info_of<T>` different names in different source files, which breaks the one definition rule without a diagnostic; put the annotation on the definition of the type.
+- `<multiform/core.h>` declares the alias `mf` in the global namespace; a project with its own global `mf` namespace or alias includes the individual headers instead. The messages of the library always spell the names as `mf::`, also when the alias is not declared.
 
 Toolchain:
 
