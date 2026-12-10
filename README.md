@@ -156,6 +156,8 @@ Misuse is reported as a compile error that names the entity, for example:
 multiform: 'game::player::m_health': mf::properties marks a whole class; to mark one field use mf::property
 ```
 
+Every rejection has a test in `tests/compile_fail` of its module: one file with one wrong use, which must fail to compile with the expected message. A file that compiles, or fails with another message, fails the test, and a file that is not listed in `CMakeLists.txt` stops the configuration.
+
 Not supported yet, reported as a compile error:
 
 | Case | Message ends with |

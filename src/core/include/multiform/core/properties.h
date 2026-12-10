@@ -153,11 +153,35 @@ namespace multiform
 	{
 		struct call_the_function {};
 
+		consteval bool is_declared_in_std(std::meta::info type)
+		{
+			if (!std::meta::is_class_type(type))
+			{
+				return false;
+			}
+			for (std::meta::info scope = type; std::meta::has_parent(scope); )
+			{
+				scope = std::meta::parent_of(scope);
+				if (scope == ^^std)
+				{
+					return true;
+				}
+			}
+			return false;
+		}
+
+		template <typename F>
+		concept forwards_to_another_callable = is_declared_in_std(^^F) && !requires { &F::operator(); };
+
 		template <typename F, typename N, typename V>
 		constexpr auto exact_operator() noexcept
 		{
 			using object = std::remove_const_t<F>;
-			if constexpr (requires { static_cast<void (object::*)(N, V) const>(&object::operator()); })
+			if constexpr (forwards_to_another_callable<object>)
+			{
+				return nullptr;
+			}
+			else if constexpr (requires { static_cast<void (object::*)(N, V) const>(&object::operator()); })
 			{
 				return static_cast<void (object::*)(N, V) const>(&object::operator());
 			}
