@@ -614,6 +614,38 @@ namespace properties_shape_test
 		void operator()(std::string_view, int&) noexcept {}
 	};
 
+	struct converts_when_constant
+	{
+		void operator()(std::string_view, double& value) { value = 1.0; }
+		void operator()(std::string_view, int) const {}
+	};
+
+	struct copies_for_a_temporary_name
+	{
+		void operator()(const std::string_view&, int& value) const { value = 0; }
+		void operator()(std::string_view&&, int) const {}
+	};
+
+	class [[=mf::properties]] with_hidden_field
+	{
+		int hidden = 0;
+
+	public:
+		static constexpr std::meta::info hidden_field = ^^hidden;
+	};
+
+	consteval bool is_info_rejected(std::meta::info member)
+	{
+		try
+		{
+			return !mf::detail::is_checked_property(member);
+		}
+		catch (const std::meta::exception& error)
+		{
+			return std::string_view(error.what()).starts_with("multiform: ");
+		}
+	}
+
 	inline constexpr auto takes_a_copy_of_anything = [](auto, auto) {};
 	inline constexpr auto changes_anything = [](std::string_view, auto&) {};
 	inline constexpr auto changes_anything_by_name = [](const auto&, auto&&) {};
@@ -671,6 +703,19 @@ static_assert(!mf::detail::takes_value_as_it_is<decltype(&properties_shape_test:
 static_assert(!mf::detail::takes_value_as_it_is<decltype(properties_shape_test::overloaded_by_value), std::string_view, short&>);
 static_assert(!mf::detail::takes_value_as_it_is<decltype(properties_shape_test::takes_one_more), std::string_view, int&>);
 
+static_assert(mf::detail::takes_value_as_it_is<properties_shape_test::converts_when_constant, std::string_view, double&>);
+static_assert(!mf::detail::takes_value_as_it_is<const properties_shape_test::converts_when_constant, std::string_view, double&>);
+static_assert(!mf::detail::takes_value_as_it_is<const properties_shape_test::mutable_call, std::string_view, int&>);
+static_assert(mf::detail::takes_value_as_it_is<const properties_shape_test::copies_for_a_temporary_name, std::string_view, int&>);
+static_assert(!mf::detail::copies_value<const properties_shape_test::copies_for_a_temporary_name, std::string_view, int&>);
+
+static_assert(properties_shape_test::is_info_rejected(properties_shape_test::with_hidden_field::hidden_field));
+static_assert(properties_shape_test::is_info_rejected(^^properties_shape_test::without_properties::value));
+static_assert(!properties_shape_test::is_info_rejected(^^properties_test::point::x));
+
+static_assert(mf::detail::takes_value_as_it_is<decltype(properties_shape_test::function_taking_long), std::string_view, const long&>);
+static_assert(!mf::detail::takes_value_as_it_is<decltype(properties_shape_test::function_taking_long), std::string_view, int&>);
+
 static_assert(mf::detail::returns_value<decltype(properties_shape_test::returns_a_flag), std::string_view, int&>);
 static_assert(!mf::detail::returns_value<decltype(properties_shape_test::takes_anything), std::string_view, int&>);
 
@@ -725,6 +770,40 @@ TEST(properties, a_const_object_gives_const_values_except_mutable_ones)
 	});
 	EXPECT_EQ(constant, 1);
 	EXPECT_EQ(writable, 1);
+}
+
+namespace properties_shape_test
+{
+	inline int sum_seen_by_function = 0;
+
+	void add_to_sum(std::string_view, const int& value) { sum_seen_by_function += value; }
+}
+
+TEST(properties, a_function_can_be_the_visitor)
+{
+	const properties_test::point value{ 3, 4 };
+	properties_shape_test::sum_seen_by_function = 0;
+	mf::for_each_property(value, properties_shape_test::add_to_sum);
+	mf::for_each_property(value, &properties_shape_test::add_to_sum);
+	EXPECT_EQ(properties_shape_test::sum_seen_by_function, 14);
+}
+
+TEST(properties, the_checked_overload_is_the_one_that_is_called)
+{
+	properties_test::point value{ 1, 2 };
+	mf::for_each_property(value, properties_shape_test::copies_for_a_temporary_name{});
+	EXPECT_EQ(value.x, 0);
+	EXPECT_EQ(value.y, 0);
+}
+
+TEST(properties, a_temporary_object_is_visited_as_constant)
+{
+	bool every_value_is_constant = true;
+	mf::for_each_property(properties_test::point{ 1, 2 }, [&every_value_is_constant](std::string_view, auto& value)
+	{
+		every_value_is_constant = every_value_is_constant && std::is_const_v<std::remove_reference_t<decltype(value)>>;
+	});
+	EXPECT_TRUE(every_value_is_constant);
 }
 
 TEST(properties, a_temporary_object_can_be_visited)

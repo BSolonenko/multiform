@@ -13,6 +13,7 @@
 #include <string>
 #include <string_view>
 #include <type_traits>
+#include <utility>
 #include <vector>
 
 namespace multiform
@@ -150,23 +151,102 @@ namespace multiform
 
 	namespace detail
 	{
-		template <typename F, typename N, typename V>
-		concept has_exact_call =
-			requires { static_cast<void (F::*)(N, V) const>(&F::operator()); } ||
-			requires { static_cast<void (F::*)(N, V)>(&F::operator()); } ||
-			requires { static_cast<void (F::*)(N, V) const&>(&F::operator()); } ||
-			requires { static_cast<void (F::*)(N, V) &>(&F::operator()); } ||
-			requires { static_cast<void (*)(N, V)>(&F::operator()); } ||
-			(std::is_pointer_v<F> && std::is_convertible_v<F, void (*)(N, V)>);
+		struct call_the_function {};
 
 		template <typename F, typename N, typename V>
-		concept takes_exactly = has_exact_call<std::decay_t<F>, N, V> || has_exact_call<std::decay_t<F>, const N&, V>;
+		constexpr auto exact_operator() noexcept
+		{
+			using object = std::remove_const_t<F>;
+			if constexpr (requires { static_cast<void (object::*)(N, V) const>(&object::operator()); })
+			{
+				return static_cast<void (object::*)(N, V) const>(&object::operator());
+			}
+			else if constexpr (requires { static_cast<void (object::*)(N, V) const&>(&object::operator()); })
+			{
+				return static_cast<void (object::*)(N, V) const&>(&object::operator());
+			}
+			else if constexpr (!std::is_const_v<F> && requires { static_cast<void (object::*)(N, V)>(&object::operator()); })
+			{
+				return static_cast<void (object::*)(N, V)>(&object::operator());
+			}
+			else if constexpr (!std::is_const_v<F> && requires { static_cast<void (object::*)(N, V) &>(&object::operator()); })
+			{
+				return static_cast<void (object::*)(N, V) &>(&object::operator());
+			}
+			else if constexpr (requires { static_cast<void (*)(N, V)>(&object::operator()); })
+			{
+				return static_cast<void (*)(N, V)>(&object::operator());
+			}
+			else if constexpr ((std::is_pointer_v<object> || std::is_function_v<object>) && std::is_convertible_v<std::decay_t<object>, void (*)(N, V)>)
+			{
+				return call_the_function{};
+			}
+			else
+			{
+				return nullptr;
+			}
+		}
+
+		template <typename F, typename N, typename V>
+		concept has_exact_call = !std::same_as<decltype(exact_operator<F, N, V>()), std::nullptr_t>;
+
+		template <typename F, typename N, typename V>
+		concept takes_exactly = has_exact_call<F, N, V> || has_exact_call<F, const N&, V>;
 
 		template <typename F, typename N, typename Value>
 		concept copies_value = !std::is_const_v<std::remove_reference_t<Value>> && takes_exactly<F, N, std::remove_cvref_t<Value>>;
 
 		template <typename F, typename N, typename Value>
 		concept takes_value_as_it_is = takes_exactly<F, N, std::remove_cvref_t<Value>> || takes_exactly<F, N, Value> || takes_exactly<F, N, const std::remove_cvref_t<Value>&>;
+
+		template <typename F, typename N, typename V>
+		constexpr void call_exact_operator(F& visit, std::type_identity_t<N> name, std::type_identity_t<V> value)
+		{
+			const auto call = exact_operator<F, N, V>();
+			if constexpr (std::same_as<decltype(call), const call_the_function>)
+			{
+				visit(std::forward<N>(name), std::forward<V>(value));
+			}
+			else if constexpr (std::is_member_function_pointer_v<decltype(call)>)
+			{
+				(visit.*call)(std::forward<N>(name), std::forward<V>(value));
+			}
+			else
+			{
+				call(std::forward<N>(name), std::forward<V>(value));
+			}
+		}
+
+		template <typename F, typename N, typename Value>
+		constexpr void call_exactly(F& visit, const N& name, Value&& value)
+		{
+			using copy = std::remove_cvref_t<Value>;
+			using constant = const std::remove_cvref_t<Value>&;
+			if constexpr (has_exact_call<F, N, copy>)
+			{
+				call_exact_operator<F, N, copy>(visit, name, value);
+			}
+			else if constexpr (has_exact_call<F, const N&, copy>)
+			{
+				call_exact_operator<F, const N&, copy>(visit, name, value);
+			}
+			else if constexpr (has_exact_call<F, N, Value>)
+			{
+				call_exact_operator<F, N, Value>(visit, name, value);
+			}
+			else if constexpr (has_exact_call<F, const N&, Value>)
+			{
+				call_exact_operator<F, const N&, Value>(visit, name, value);
+			}
+			else if constexpr (has_exact_call<F, N, constant>)
+			{
+				call_exact_operator<F, N, constant>(visit, name, value);
+			}
+			else
+			{
+				call_exact_operator<F, const N&, constant>(visit, name, value);
+			}
+		}
 
 		template <typename F, typename N, typename Value>
 		concept returns_value = !std::is_void_v<std::invoke_result_t<F&, N, Value>>;
@@ -311,10 +391,18 @@ namespace multiform
 		}
 	}
 
+	namespace detail
+	{
+		consteval bool is_checked_property(std::meta::info member)
+		{
+			return is_property(member) && std::ranges::contains(collect_all_properties(std::meta::parent_of(member)), member);
+		}
+	}
+
 	template <std::meta::info member>
 	struct property_info
 	{
-		static_assert(detail::is_property(member), "multiform: mf::property_info describes a property: a field marked with mf::property or a group, or a field of a class marked with mf::properties");
+		static_assert(detail::is_checked_property(member), "multiform: mf::property_info describes a property: a field marked with mf::property or a group, or a field of a class marked with mf::properties");
 
 		static constexpr std::meta::info reflection = member;
 		static constexpr std::string_view name = property_name_of(member);
@@ -379,6 +467,19 @@ namespace multiform
 
 	namespace detail
 	{
+		template <typename T>
+		constexpr decltype(auto) as_visited(std::remove_reference_t<T>& object) noexcept
+		{
+			if constexpr (std::is_lvalue_reference_v<T>)
+			{
+				return (object);
+			}
+			else
+			{
+				return std::as_const(object);
+			}
+		}
+
 		consteval bool is_visited_as_nothing(std::meta::info entity)
 		{
 			const std::meta::info type = std::meta::dealias(entity);
@@ -395,26 +496,27 @@ namespace multiform
 		}
 		template for (constexpr auto member : properties_of<std::remove_cvref_t<T>, Filter>())
 		{
-			using value_type = decltype((object.[:member:]));
-			if constexpr (!std::invocable<F&, std::string_view, value_type>)
+			using value_type = decltype((detail::as_visited<T>(object).[:member:]));
+			using visitor_type = std::remove_reference_t<F>;
+			if constexpr (!std::invocable<visitor_type&, std::string_view, value_type>)
 			{
 				static_assert(false, detail::visitor_message(member, ^^value_type));
 			}
-			else if constexpr (detail::returns_value<F, std::string_view, value_type>)
+			else if constexpr (detail::returns_value<visitor_type, std::string_view, value_type>)
 			{
-				static_assert(false, detail::result_message(member, ^^std::invoke_result_t<F&, std::string_view, value_type>));
+				static_assert(false, detail::result_message(member, ^^std::invoke_result_t<visitor_type&, std::string_view, value_type>));
 			}
-			else if constexpr (detail::copies_value<F, std::string_view, value_type>)
+			else if constexpr (detail::copies_value<visitor_type, std::string_view, value_type>)
 			{
 				static_assert(false, detail::copy_message(member));
 			}
-			else if constexpr (!detail::takes_value_as_it_is<F, std::string_view, value_type>)
+			else if constexpr (!detail::takes_value_as_it_is<visitor_type, std::string_view, value_type>)
 			{
 				static_assert(false, detail::signature_message(member));
 			}
 			else
 			{
-				std::invoke(visit, property_name_of(member), object.[:member:]);
+				detail::call_exactly<visitor_type, std::string_view, value_type>(visit, property_name_of(member), detail::as_visited<T>(object).[:member:]);
 			}
 		}
 	}
@@ -428,26 +530,27 @@ namespace multiform
 		}
 		template for (constexpr auto member : properties_of<std::remove_cvref_t<T>, Filter>())
 		{
-			using value_type = decltype((object.[:member:]));
-			if constexpr (!std::invocable<F&, property_info<member>, value_type>)
+			using value_type = decltype((detail::as_visited<T>(object).[:member:]));
+			using visitor_type = std::remove_reference_t<F>;
+			if constexpr (!std::invocable<visitor_type&, property_info<member>, value_type>)
 			{
 				static_assert(false, detail::info_visitor_message(member, ^^value_type));
 			}
-			else if constexpr (detail::returns_value<F, property_info<member>, value_type>)
+			else if constexpr (detail::returns_value<visitor_type, property_info<member>, value_type>)
 			{
-				static_assert(false, detail::result_message(member, ^^std::invoke_result_t<F&, property_info<member>, value_type>));
+				static_assert(false, detail::result_message(member, ^^std::invoke_result_t<visitor_type&, property_info<member>, value_type>));
 			}
-			else if constexpr (detail::copies_value<F, property_info<member>, value_type>)
+			else if constexpr (detail::copies_value<visitor_type, property_info<member>, value_type>)
 			{
 				static_assert(false, detail::copy_message(member));
 			}
-			else if constexpr (!detail::takes_value_as_it_is<F, property_info<member>, value_type>)
+			else if constexpr (!detail::takes_value_as_it_is<visitor_type, property_info<member>, value_type>)
 			{
 				static_assert(false, detail::signature_message(member));
 			}
 			else
 			{
-				std::invoke(visit, property_info<member>{}, object.[:member:]);
+				detail::call_exactly<visitor_type, property_info<member>, value_type>(visit, property_info<member>{}, detail::as_visited<T>(object).[:member:]);
 			}
 		}
 	}

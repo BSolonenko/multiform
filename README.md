@@ -184,7 +184,7 @@ Rejected as mistakes:
 - a visitor that returns a value: the result would be ignored, so a visit cannot be stopped or report an error this way;
 - `[[mf::property]]` and any other annotation of the library written without `=`, which makes it an attribute that the compiler ignores;
 - a visitor that takes the property of a modifiable object by value, also a generic one (`auto value`): a change would be lost. Write `T&` or `auto&` to change the value, `const T&` or `const auto&` to read it. By value is allowed for a const object;
-- a visitor whose way of taking the value cannot be checked: a parameter of another type, which would convert the value (`int` for a `double` property), further parameters, or a callable without its own `operator()` such as the result of `std::bind_front` or `std::ref`. The visitor is a lambda, a function or a function object whose second parameter is exactly the type of the property;
+- a visitor whose way of taking the value cannot be checked: a parameter of another type, which would convert the value (`int` for a `double` property), further parameters, or a callable without its own `operator()` such as the result of `std::bind_front` or `std::ref`. The visitor is a lambda, a function or a function object whose second parameter is exactly the type of the property. The library calls exactly the `operator()` it has checked, so another overload of the same visitor cannot be chosen instead;
 - `enums::to_string` for an enum in which two enumerators have one value: there would be two names for the value.
 
 Annotations of a class and its members are checked when its properties or its `info_of` are used. `type_name_v` alone checks only the class itself and its namespaces.
@@ -206,7 +206,8 @@ Limits of the language. In these cases a program can compile and still not do wh
 Defined behaviour to keep in mind. Nothing here is silent; these are the rules as they are:
 
 - **`info_of<D>.derives_from(info_of<B>)` answers one question:** is there a path of public inheritance from `D` to `B`; a type derives from itself. It does not check that the conversion is unambiguous, so for a class that reaches `B` twice without `virtual` it is `true` although `static_cast` would not compile; do not use it as a licence to cast. It follows every path, so its cost grows with the number of paths, not of classes.
-- **`for_each_property` uses the static type.** Called through a reference to a base class it visits the properties of the base only. The visitor always gets the property as an lvalue, also when the object was passed as a temporary.
+- **`for_each_property` uses the static type.** Called through a reference to a base class it visits the properties of the base only.
+- **A temporary object is visited as a constant one**, because a change made to it would be lost: `for_each_property(make(), visitor)` gives the visitor `const T&`. A reference to a property that the visitor keeps is valid as long as the object is, as with any reference in the language.
 - `mf::type_name` on a class is also the prefix of the names of its nested types.
 - A field of a struct type is a property only if the field itself is marked; marks inside the field's type do not make the field a property.
 - Only public bases are listed in `type_info::bases` and seen by `derives_from`. Properties of private and protected bases are still properties of the object.
@@ -221,7 +222,7 @@ Defined behaviour to keep in mind. Nothing here is silent; these are the rules a
 - On a const object the values are const, except a `mutable` field and the target of a reference field, which stay writable as in the language.
 - `mf::properties` covers the non-static fields of its own class only: static members are not properties, and a derived class does not inherit the mark.
 - A group derived from another group belongs to both: a field marked with `quick_t : mf::save_t` is selected by `mf::only<mf::save>`.
-- `mf::property_info<member>` exists only for a property; for any other member it is a compile error.
+- `mf::property_info<member>` exists only for a property that `properties_of` of its class would list; for any other member, and for a member of a class whose properties are rejected, it is a compile error.
 - `annotation_of<A>` is an error when the entity has more than one annotation of the type `A`; `all_annotations_of<A>` returns every one.
 - `type_info` does not say whether a type is default constructible. That answer depends on where in the program it is first asked: inside the definition of the class the compiler can still give `false` for a class that is default constructible. A module that creates objects must check it itself at the place where the type is registered.
 - `type_list::operator[]` with an index out of range ends the program with `std::terminate` in every build configuration; in a constant expression it is a compile error.

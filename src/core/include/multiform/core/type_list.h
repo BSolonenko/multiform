@@ -1,5 +1,7 @@
 #pragma once
 
+#include <multiform/core/diagnostics.h>
+
 #include <cstddef>
 #include <exception>
 #include <iterator>
