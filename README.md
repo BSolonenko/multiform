@@ -136,6 +136,44 @@ mf::for_each_property_info(player, [](auto property, auto& value)
 
 `mf::annotation_of<A>`, `mf::has_annotation<A>` and `mf::has_annotation_derived_from<A>` take the description and work in constant expressions, so the visitor can branch with `if constexpr`. The third argument is a filter, as in `for_each_property`.
 
+## Layout
+
+Each module is a folder in `src/` with everything that belongs to it:
+
+```
+src/
+    core/
+        include/multiform/core.h     the header of the module
+        include/multiform/core/      its parts
+        tests/                       tests; compile_fail/ holds the uses that must not compile
+        demo/                        a demo program with its output
+        CMakeLists.txt
+third_party/            GoogleTest, downloaded by CMake
+```
+
+## Building
+
+GCC 16 or newer (`-std=c++26 -freflection`), CMake 3.28+, Ninja.
+
+```bash
+cmake --preset debug
+```
+
+```bash
+cmake --build --preset debug
+```
+
+```bash
+ctest --preset debug
+```
+
+Presets: `debug`, `release`. Demo programs are in `build/<preset>/src/<module>`.
+
+| Option | Default | Effect |
+|---|---|---|
+| `MULTIFORM_BUILD_TESTS` | `ON` when built on its own | builds the tests and downloads GoogleTest |
+| `MULTIFORM_BUILD_DEMO` | `ON` when built on its own | builds the demo programs |
+
 ## Names
 
 Names do not depend on anything but the declaration itself, so they are the same in every source file.
@@ -236,3 +274,10 @@ Toolchain:
 - Only GCC 16 is supported and tested; the build passes `-freflection`. CMake checks that the compiler has reflection and stops with a message if it does not.
 - RTTI is not needed; the library builds with `-fno-rtti`.
 - There are no install rules and no `find_package` support; use `add_subdirectory`.
+
+## Using from another project
+
+```cmake
+add_subdirectory(multiform)
+target_link_libraries(app PRIVATE multiform::core)
+```
