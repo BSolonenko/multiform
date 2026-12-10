@@ -2,6 +2,7 @@
 
 #include <multiform/core/diagnostics.h>
 
+#include <cmath>
 #include <concepts>
 #include <cstddef>
 #include <cstdint>
@@ -72,7 +73,8 @@ namespace multiform::serialization
 		~record();
 
 		[[nodiscard]] std::expected<void, record_error> add(std::string name, value content);
-		[[nodiscard]] std::span<const entry> entries() const noexcept;
+		[[nodiscard]] std::span<const entry> entries() const& noexcept;
+		std::span<const entry> entries() const&& = delete("multiform: this would be a view into a temporary value, which is gone at the end of the expression; give the value a name first");
 
 		friend bool operator==(const record& left, const record& right);
 
@@ -126,7 +128,7 @@ namespace multiform::serialization
 		[[nodiscard]] std::expected<std::uint64_t, value_error> as_unsigned_integer() const noexcept { return get<std::uint64_t>(); }
 		[[nodiscard]] std::expected<double, value_error> as_real() const noexcept { return get<double>(); }
 
-		[[nodiscard]] std::expected<std::string_view, value_error> as_text() const noexcept
+		[[nodiscard]] std::expected<std::string_view, value_error> as_text() const& noexcept
 		{
 			if (const std::string* text = std::get_if<std::string>(&m_data))
 			{
@@ -135,7 +137,7 @@ namespace multiform::serialization
 			return std::unexpected(value_error::another_kind);
 		}
 
-		[[nodiscard]] std::expected<std::span<const value>, value_error> as_array() const noexcept
+		[[nodiscard]] std::expected<std::span<const value>, value_error> as_array() const& noexcept
 		{
 			if (const array* elements = std::get_if<array>(&m_data))
 			{
@@ -144,7 +146,7 @@ namespace multiform::serialization
 			return std::unexpected(value_error::another_kind);
 		}
 
-		[[nodiscard]] std::expected<std::span<const entry>, value_error> as_record() const noexcept
+		[[nodiscard]] std::expected<std::span<const entry>, value_error> as_record() const& noexcept
 		{
 			if (const record* entries = std::get_if<record>(&m_data))
 			{
@@ -152,6 +154,11 @@ namespace multiform::serialization
 			}
 			return std::unexpected(value_error::another_kind);
 		}
+
+		// A view into a temporary value would outlive it.
+		std::expected<std::string_view, value_error> as_text() const&& = delete("multiform: this would be a view into a temporary value, which is gone at the end of the expression; give the value a name first");
+		std::expected<std::span<const value>, value_error> as_array() const&& = delete("multiform: this would be a view into a temporary value, which is gone at the end of the expression; give the value a name first");
+		std::expected<std::span<const entry>, value_error> as_record() const&& = delete("multiform: this would be a view into a temporary value, which is gone at the end of the expression; give the value a name first");
 
 		friend bool operator==(const value& left, const value& right);
 
@@ -197,7 +204,7 @@ namespace multiform::serialization
 		return {};
 	}
 
-	inline std::span<const entry> record::entries() const noexcept
+	inline std::span<const entry> record::entries() const& noexcept
 	{
 		return m_entries;
 	}
@@ -208,8 +215,15 @@ namespace multiform::serialization
 	}
 
 	// Two values are equal when they have the same kind and the same content: the integer 1 is not the real 1.
+	// A real that is not a number is equal to another one that is not a number, so a tree is always equal to its copy.
 	inline bool operator==(const value& left, const value& right)
 	{
+		const double* left_real = std::get_if<double>(&left.m_data);
+		const double* right_real = std::get_if<double>(&right.m_data);
+		if (left_real != nullptr && right_real != nullptr && std::isnan(*left_real) && std::isnan(*right_real))
+		{
+			return true;
+		}
 		return left.m_data == right.m_data;
 	}
 

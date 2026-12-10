@@ -63,6 +63,26 @@ namespace write_test
 		[[=mf::config]] int m_volume = 5;
 	};
 
+	struct dotted_inside
+	{
+		[[=mf::save, =mf::rename("b.c")]] team m_owner = static_cast<team>(9);
+	};
+
+	struct dotted_outside
+	{
+		[[=mf::save, =mf::rename("a")]] dotted_inside m_inside;
+	};
+
+	struct dotted_name
+	{
+		[[=mf::save, =mf::rename("c")]] team m_owner = static_cast<team>(9);
+	};
+
+	struct dotted_holder
+	{
+		[[=mf::save, =mf::rename("a.b")]] dotted_name m_inside;
+	};
+
 	sr::value record_of(std::initializer_list<sr::entry> entries)
 	{
 		sr::record result;
@@ -116,7 +136,7 @@ TEST(write, a_value_that_is_not_an_enumerator_is_an_error_with_the_name_of_the_p
 	player.m_team = static_cast<write_test::team>(9);
 	const auto written = sr::to_value(player);
 	ASSERT_FALSE(written.has_value());
-	EXPECT_EQ(written.error(), (sr::write_failure{ sr::write_error::unknown_enumerator, "team" }));
+	EXPECT_EQ(written.error(), (sr::write_failure{ sr::write_error::unknown_enumerator, { "team" } }));
 }
 
 TEST(write, a_property_that_is_an_object_becomes_a_record_inside)
@@ -149,7 +169,29 @@ TEST(write, an_error_inside_gives_the_path_from_the_outer_object)
 	soldier.m_weapon.m_owner = static_cast<write_test::team>(9);
 	const auto written = sr::to_value(soldier);
 	ASSERT_FALSE(written.has_value());
-	EXPECT_EQ(written.error(), (sr::write_failure{ sr::write_error::unknown_enumerator, "gun.owner" }));
+	EXPECT_EQ(written.error(), (sr::write_failure{ sr::write_error::unknown_enumerator, { "gun", "owner" } }));
+}
+
+TEST(write, names_with_a_dot_give_different_paths)
+{
+	const auto first = sr::to_value(write_test::dotted_outside{});
+	const auto second = sr::to_value(write_test::dotted_holder{});
+	ASSERT_FALSE(first.has_value());
+	ASSERT_FALSE(second.has_value());
+	EXPECT_EQ(first.error().where, (sr::path{ "a", "b.c" }));
+	EXPECT_EQ(second.error().where, (sr::path{ "a.b", "c" }));
+	EXPECT_NE(first.error().where, second.error().where);
+	EXPECT_EQ(sr::to_string(first.error().where), "a[\"b.c\"]");
+	EXPECT_EQ(sr::to_string(second.error().where), "[\"a.b\"].c");
+}
+
+TEST(write, a_path_is_printed_for_a_person)
+{
+	EXPECT_EQ(sr::to_string(sr::path{}), "");
+	EXPECT_EQ(sr::to_string(sr::path{ "antenna", "state" }), "antenna.state");
+	EXPECT_EQ(sr::to_string(sr::path{ "items", std::size_t{ 2 }, "price" }), "items[2].price");
+	EXPECT_EQ(sr::to_string(sr::path{ std::size_t{ 0 }, std::size_t{ 1 } }), "[0][1]");
+	EXPECT_EQ(sr::to_string(sr::path{ "", "a\"b", "c[0]" }), "[\"\"][\"a\\\"b\"][\"c[0]\"]");
 }
 
 TEST(write, a_temporary_object_can_be_written)

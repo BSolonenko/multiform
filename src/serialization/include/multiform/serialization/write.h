@@ -5,6 +5,7 @@
 #include <multiform/core/enums.h>
 #include <multiform/core/naming.h>
 #include <multiform/core/properties.h>
+#include <multiform/serialization/path.h>
 #include <multiform/serialization/value.h>
 
 #include <expected>
@@ -24,7 +25,7 @@ namespace multiform::serialization
 	struct write_failure
 	{
 		write_error reason;
-		std::string path;
+		path where;
 
 		friend bool operator==(const write_failure&, const write_failure&) = default;
 	};
@@ -88,7 +89,7 @@ namespace multiform::serialization
 				const auto name = enums::to_string(source.[:member:]);
 				if (!name)
 				{
-					return std::unexpected(write_failure{ write_error::unknown_enumerator, std::string(property_name_of(member)) });
+					return std::unexpected(write_failure{ write_error::unknown_enumerator, path{ std::string(property_name_of(member)) } });
 				}
 				detail::record_access::append(result, property_name_of(member), value(*name));
 			}
@@ -97,7 +98,7 @@ namespace multiform::serialization
 				auto inner = to_value(source.[:member:], Filter{});
 				if (!inner)
 				{
-					inner.error().path = std::string(property_name_of(member)) + "." + inner.error().path;
+					inner.error().where.insert(inner.error().where.begin(), std::string(property_name_of(member)));
 					return std::unexpected(std::move(inner.error()));
 				}
 				detail::record_access::append(result, property_name_of(member), std::move(*inner));

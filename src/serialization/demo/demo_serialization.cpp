@@ -259,7 +259,7 @@ int main()
 	const auto damaged = sr::to_value(kobzar);
 	if (!damaged)
 	{
-		std::cout << "  not written: '" << damaged.error().path << "' holds a value that is not an enumerator\n";
+		std::cout << "  not written: '" << sr::to_string(damaged.error().where) << "' holds a value that is not an enumerator\n";
 	}
 
 	std::cout << "\n6. The probe goes to the safe mode, and the packet is written again\n";

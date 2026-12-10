@@ -2,7 +2,9 @@
 
 #include <gtest/gtest.h>
 
+#include <cmath>
 #include <cstdint>
+#include <limits>
 #include <string>
 #include <string_view>
 #include <type_traits>
@@ -60,17 +62,21 @@ TEST(value, the_content_is_read_as_its_own_kind_only)
 	EXPECT_EQ(sr::value(true).as_boolean(), true);
 	EXPECT_EQ(sr::value(7u).as_unsigned_integer(), 7u);
 	EXPECT_EQ(sr::value(1.5f).as_real(), 1.5);
-	EXPECT_EQ(sr::value("text").as_text(), "text");
+	const sr::value text("text");
+	EXPECT_EQ(text.as_text(), "text");
 	EXPECT_EQ(sr::value(true).as_integer().error(), sr::value_error::another_kind);
 }
 
 TEST(value, a_literal_keeps_every_character_before_its_final_zero)
 {
-	EXPECT_EQ(sr::value("a\0b").as_text(), std::string_view("a\0b", 3));
-	EXPECT_EQ(sr::value("").as_text(), "");
+	const sr::value with_zero("a\0b");
+	EXPECT_EQ(with_zero.as_text(), std::string_view("a\0b", 3));
+	const sr::value empty("");
+	EXPECT_EQ(empty.as_text(), "");
 
 	const char without_zero[3] = { 'a', 'b', 'c' };
-	EXPECT_EQ(sr::value(without_zero).as_text(), "abc");
+	const sr::value whole(without_zero);
+	EXPECT_EQ(whole.as_text(), "abc");
 }
 
 TEST(value, the_largest_numbers_are_kept)
@@ -88,6 +94,24 @@ TEST(value, equal_values_have_the_same_kind_and_content)
 	EXPECT_NE(sr::value(1), sr::value(true));
 	EXPECT_NE(sr::value(), sr::value(false));
 	EXPECT_NE(sr::value(""), sr::value());
+}
+
+TEST(value, a_tree_with_a_real_that_is_not_a_number_is_equal_to_its_copy)
+{
+	const double nothing = std::numeric_limits<double>::quiet_NaN();
+	const double endless = std::numeric_limits<double>::infinity();
+	EXPECT_EQ(sr::value(nothing), sr::value(nothing));
+	EXPECT_EQ(sr::value(nothing), sr::value(-nothing));
+	EXPECT_NE(sr::value(nothing), sr::value(0.0));
+	EXPECT_NE(sr::value(nothing), sr::value(endless));
+	EXPECT_EQ(sr::value(endless), sr::value(endless));
+	EXPECT_NE(sr::value(endless), sr::value(-endless));
+	EXPECT_EQ(sr::value(0.0), sr::value(-0.0));
+
+	const sr::value list(sr::value::array{ 1.5, nothing });
+	EXPECT_EQ(list, sr::value(list));
+	EXPECT_TRUE(std::isnan(*sr::value(nothing).as_real()));
+	EXPECT_EQ(sr::value(-endless).as_real(), -endless);
 }
 
 TEST(value, an_array_keeps_its_elements_in_order)

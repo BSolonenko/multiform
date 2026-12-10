@@ -26,6 +26,10 @@ if(MULTIFORM_BUILD_TESTS)
 		write/group_instead_of_filter "a property filter derives from mf::property_filter"
 		value/from_character "a character is either a text or a small number, and serialization does not guess"
 		value/from_long_double "a long double does not fit the real number of serialization::value without a loss"
+		value/text_of_temporary "this would be a view into a temporary value, which is gone at the end of the expression"
+		value/array_of_temporary "this would be a view into a temporary value, which is gone at the end of the expression"
+		value/record_of_temporary "this would be a view into a temporary value, which is gone at the end of the expression"
+		value/entries_of_temporary "this would be a view into a temporary value, which is gone at the end of the expression"
 		value/from_pointer_to_text "no matching function for call to 'multiform::serialization::value::value(const char*&)'"
 	)
 endif()
