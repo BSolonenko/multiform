@@ -535,13 +535,10 @@ namespace properties_shape_test
 	struct quick_t : mf::save_t {};
 	inline constexpr quick_t quick;
 
-	struct save_and_config_t : mf::save_t, mf::config_t {};
-	inline constexpr save_and_config_t save_and_config;
-
 	struct grouped
 	{
 		[[=quick]] int fast = 0;
-		[[=save_and_config]] int both = 0;
+		[[=mf::save, =mf::config]] int both = 0;
 		[[=mf::config]] int tuned = 0;
 	};
 
@@ -634,6 +631,59 @@ namespace properties_shape_test
 		static constexpr std::meta::info hidden_field = ^^hidden;
 	};
 
+	struct urgent_t : mf::property_t {};
+	inline constexpr urgent_t urgent;
+
+	struct relaxed_t : mf::property_t
+	{
+		constexpr relaxed_t(mf::presence needed_value = mf::optional) noexcept : mf::property_t(needed_value) {}
+	};
+	inline constexpr relaxed_t relaxed;
+
+	struct quickly_saved_t : mf::save_t {};
+	inline constexpr quickly_saved_t quickly_saved;
+
+	struct with_presence
+	{
+		[[=mf::property]] int plain = 0;
+		[[=mf::property_t{ mf::optional }]] int plain_optional = 0;
+		[[=mf::config]] int configured = 0;
+		[[=mf::config_t{ mf::optional }]] int configured_optional = 0;
+		[[=mf::save]] int saved = 0;
+		[[=mf::save_t{ mf::required }]] int saved_required = 0;
+		[[=mf::required_save]] int saved_required_short = 0;
+		[[=mf::optional_config]] int configured_optional_short = 0;
+		[[=mf::optional_property]] int plain_optional_short = 0;
+		[[=urgent]] int own = 0;
+		[[=urgent_t{ mf::optional }]] int own_optional = 0;
+		[[=relaxed]] int own_relaxed = 0;
+		[[=relaxed_t{ mf::required }]] int own_relaxed_required = 0;
+		[[=quickly_saved]] int derived = 0;
+		[[=mf::save, =mf::config]] int disagreeing = 0;
+		[[=mf::save_t{ mf::required }, =mf::config]] int agreeing = 0;
+		[[=mf::save, =mf::config_t{ mf::optional }]] int agreeing_optional = 0;
+		int not_a_property = 0;
+	};
+
+	struct [[=mf::properties]] all_public
+	{
+		int first = 0;
+	};
+
+	template <typename G>
+	consteval bool is_presence_rejected(std::meta::info member)
+	{
+		try
+		{
+			static_cast<void>(mf::presence_of<G>(member));
+			return false;
+		}
+		catch (const std::meta::exception& error)
+		{
+			return std::string_view(error.what()).starts_with("multiform: ");
+		}
+	}
+
 	consteval bool is_info_rejected(std::meta::info member)
 	{
 		try
@@ -670,7 +720,7 @@ static_assert(mf::property_count<properties_shape_test::mixed_bases> == 3);
 static_assert(mf::property_count<properties_shape_test::grouped, mf::only<mf::save>> == 2);
 static_assert(mf::property_count<properties_shape_test::grouped, mf::only<mf::config>> == 2);
 static_assert(mf::property_count<properties_shape_test::grouped, mf::only<properties_shape_test::quick>> == 1);
-static_assert(mf::property_count<properties_shape_test::grouped, mf::only<properties_shape_test::save_and_config>> == 1);
+static_assert(mf::property_count<properties_shape_test::grouped, mf::only<mf::save> && mf::only<mf::config>> == 1);
 static_assert(mf::property_count<properties_shape_test::holder<int>> == 1);
 static_assert(mf::property_count<properties_shape_test::in_unnamed_namespace> == 1);
 static_assert(mf::property_count<const properties_shape_test::flexible> == 2);
@@ -708,6 +758,53 @@ static_assert(!mf::detail::takes_value_as_it_is<const properties_shape_test::con
 static_assert(!mf::detail::takes_value_as_it_is<const properties_shape_test::mutable_call, std::string_view, int&>);
 static_assert(mf::detail::takes_value_as_it_is<const properties_shape_test::copies_for_a_temporary_name, std::string_view, int&>);
 static_assert(!mf::detail::copies_value<const properties_shape_test::copies_for_a_temporary_name, std::string_view, int&>);
+
+static_assert(mf::property.needed == mf::required);
+static_assert(mf::config.needed == mf::required);
+static_assert(mf::save.needed == mf::optional);
+static_assert(mf::save_t{ mf::required }.needed == mf::required);
+static_assert(mf::config_t{ mf::optional }.needed == mf::optional);
+static_assert(mf::save_t{ mf::presence::required }.needed == mf::presence::required);
+static_assert(mf::save_t{}.needed == mf::presence::optional);
+static_assert(mf::config_t{}.needed == mf::presence::required);
+static_assert(mf::property_t{ mf::presence::optional }.needed == mf::presence::optional);
+static_assert(properties_shape_test::urgent_t{ mf::optional }.needed == mf::optional);
+static_assert(properties_shape_test::urgent_t{}.needed == mf::required);
+static_assert(properties_shape_test::relaxed_t{}.needed == mf::optional);
+
+static_assert(mf::presence_of(^^properties_shape_test::with_presence::plain) == mf::required);
+static_assert(mf::presence_of(^^properties_shape_test::with_presence::plain_optional) == mf::optional);
+static_assert(mf::presence_of(^^properties_shape_test::with_presence::configured) == mf::required);
+static_assert(mf::presence_of(^^properties_shape_test::with_presence::configured_optional) == mf::optional);
+static_assert(mf::presence_of(^^properties_shape_test::with_presence::saved) == mf::optional);
+static_assert(mf::presence_of(^^properties_shape_test::with_presence::saved_required) == mf::required);
+static_assert(mf::presence_of(^^properties_shape_test::with_presence::saved_required_short) == mf::required);
+static_assert(mf::presence_of(^^properties_shape_test::with_presence::configured_optional_short) == mf::optional);
+static_assert(mf::presence_of(^^properties_shape_test::with_presence::plain_optional_short) == mf::optional);
+static_assert(std::same_as<decltype(mf::required_save), const mf::save_t>);
+static_assert(std::same_as<decltype(mf::optional_config), const mf::config_t>);
+static_assert(std::same_as<decltype(mf::optional_property), const mf::property_t>);
+static_assert(mf::required_save.needed == mf::required);
+static_assert(mf::optional_config.needed == mf::optional);
+static_assert(mf::presence_of(^^properties_shape_test::with_presence::own) == mf::required);
+static_assert(mf::presence_of(^^properties_shape_test::with_presence::own_optional) == mf::optional);
+static_assert(mf::presence_of(^^properties_shape_test::with_presence::own_relaxed) == mf::optional);
+static_assert(mf::presence_of(^^properties_shape_test::with_presence::own_relaxed_required) == mf::required);
+static_assert(mf::presence_of(^^properties_shape_test::with_presence::derived) == mf::optional);
+static_assert(mf::presence_of<mf::save_t>(^^properties_shape_test::with_presence::derived) == mf::optional);
+static_assert(mf::presence_of(^^properties_shape_test::all_public::first) == mf::required);
+
+static_assert(mf::presence_of<mf::save_t>(^^properties_shape_test::with_presence::disagreeing) == mf::optional);
+static_assert(mf::presence_of<mf::config_t>(^^properties_shape_test::with_presence::disagreeing) == mf::required);
+static_assert(properties_shape_test::is_presence_rejected<mf::property_t>(^^properties_shape_test::with_presence::disagreeing));
+static_assert(mf::presence_of(^^properties_shape_test::with_presence::agreeing) == mf::required);
+static_assert(mf::presence_of(^^properties_shape_test::with_presence::agreeing_optional) == mf::optional);
+static_assert(properties_shape_test::is_presence_rejected<mf::save_t>(^^properties_shape_test::with_presence::configured));
+static_assert(properties_shape_test::is_presence_rejected<mf::save_t>(^^properties_shape_test::with_presence::not_a_property));
+
+static_assert(mf::property_count<properties_shape_test::with_presence, mf::only<mf::save>> == 7);
+static_assert(mf::property_count<properties_shape_test::with_presence, mf::only<mf::config>> == 6);
+static_assert(mf::property_count<properties_shape_test::with_presence> == 17);
 
 static_assert(properties_shape_test::is_info_rejected(properties_shape_test::with_hidden_field::hidden_field));
 static_assert(properties_shape_test::is_info_rejected(^^properties_shape_test::without_properties::value));

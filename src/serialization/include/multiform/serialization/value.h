@@ -1,6 +1,8 @@
 #pragma once
 
+#include <multiform/core/annotations.h>
 #include <multiform/core/diagnostics.h>
+#include <multiform/core/properties.h>
 
 #include <cmath>
 #include <concepts>
@@ -10,6 +12,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <type_traits>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -52,6 +55,13 @@ namespace multiform::serialization
 		template <typename T>
 		concept unsigned_number = std::unsigned_integral<T> && !character<T> && !std::same_as<T, bool> && sizeof(T) <= sizeof(std::uint64_t);
 
+		// A type as a field is described after const and volatile are taken off.
+		template <typename T>
+		concept without_qualifiers = std::same_as<T, std::remove_cv_t<T>>;
+
+		template <typename T>
+		concept integer_number = without_qualifiers<T> && (signed_number<T> || unsigned_number<T>);
+
 		template <typename T>
 		concept real_number = std::same_as<T, float> || std::same_as<T, double>;
 
@@ -59,6 +69,12 @@ namespace multiform::serialization
 		concept text = std::same_as<T, std::string> || std::same_as<T, std::string_view>;
 
 		struct record_access;
+
+		// What says which properties are written and read: a property group such as mf::save_t,
+		// or mf::property_t for every property. Nothing else can be given, so the set that is
+		// written and the set that is read are named by one word and cannot drift apart.
+		template <typename G>
+		concept property_group = std::derived_from<G, property_t> && std::is_convertible_v<G*, property_t*> && sizeof(G) == sizeof(property_t);
 	}
 
 	// A record is a list of named values. Its entries keep the order in which they were added, and their names are unique.
@@ -164,6 +180,7 @@ namespace multiform::serialization
 
 	private:
 		template <typename T>
+			requires std::same_as<T, bool> || std::same_as<T, std::int64_t> || std::same_as<T, std::uint64_t> || std::same_as<T, double>
 		std::expected<T, value_error> get() const noexcept
 		{
 			if (const T* content = std::get_if<T>(&m_data))

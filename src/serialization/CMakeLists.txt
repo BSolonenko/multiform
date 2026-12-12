@@ -3,6 +3,7 @@ multiform_add_library(serialization
 	TESTS
 		tests/test_value.cpp
 		tests/test_write.cpp
+		tests/test_read.cpp
 	DEMO demo/demo_serialization.cpp
 )
 
@@ -23,7 +24,28 @@ if(MULTIFORM_BUILD_TESTS)
 		write/nothing_selected "'record': no property is selected, so nothing would be written"
 		write/type_without_properties "'record': no property is selected, so nothing would be written"
 		write/not_a_class "'int': only a class has properties"
-		write/group_instead_of_filter "a property filter derives from mf::property_filter"
+		read/constant_field "'record::id': a const field cannot be read into"
+		read/string_view_field "'record::name': a std::string_view does not own its text, so there is nothing to read into"
+		read/character_field "'record::letter': a character is either a text or a small number, and serialization does not guess"
+		read/long_double_field "'record::ratio': a long double does not fit the real number of serialization::value without a loss"
+		read/pointer_field "'record::next': serialization cannot read the type 'record*' yet"
+		read/container_field "'record::numbers': serialization cannot read the type 'std::vector<int>' yet"
+		read/object_without_properties_inside "'record::place': serialization cannot read the type 'point' yet"
+		read/nothing_selected_inside "'point': no property is selected, so nothing would be read"
+		read/constant_field_inside "'point::x': a const field cannot be read into"
+		read/nothing_selected "'record': no property is selected, so nothing would be read"
+		read/not_a_class "'int': from_value creates an object of a class"
+		read/constant_type "from_value creates an object of a class, written without const or volatile"
+		read/no_default_constructor "'record': from_value creates the object before it reads into it, so the type needs a default constructor"
+		read/update_of_constant_object "'const record': update_from_value changes an object of a class, and a constant object cannot be changed"
+		read/update_of_temporary "cannot bind non-const lvalue reference"
+		read/update_without_copy "'record': update_from_value changes a copy and puts it back, so that an error leaves the object as it was"
+		write/filter_instead_of_group "no matching function for call to 'to_value"
+		write/filter_as_group "no matching function for call to 'to_value<multiform::only_t<multiform::config_t> >"
+		write/group_with_data "no matching function for call to 'to_value<version_t>"
+		read/filter_instead_of_group "no matching function for call to 'from_value<record>"
+		read/filter_as_group "no matching function for call to 'from_value<record, multiform::all_t>"
+		read/update_with_filter "no matching function for call to 'update_from_value"
 		value/from_character "a character is either a text or a small number, and serialization does not guess"
 		value/from_long_double "a long double does not fit the real number of serialization::value without a loss"
 		value/text_of_temporary "this would be a view into a temporary value, which is gone at the end of the expression"

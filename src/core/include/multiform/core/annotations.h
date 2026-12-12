@@ -58,17 +58,46 @@ namespace multiform
 		consteval rename(const char (&text)[N]) : rename(detail::literal_text("mf::rename", text, N)) {}
 	};
 
-	struct property_t {};
+	// Whether a property must be present where an object is read from.
+	enum class presence : unsigned char
+	{
+		required,
+		optional,
+	};
+
+	inline constexpr presence required = presence::required;
+	inline constexpr presence optional = presence::optional;
+
+	// A property, and the base of every property group. A group says whether its properties are
+	// required, and a field can say otherwise when it is marked: [[=mf::required_save]],
+	// [[=mf::optional_config]], or for any group [[=network_t{ mf::presence::optional }]].
+	struct property_t
+	{
+		presence needed;
+
+		constexpr property_t(presence needed_value = presence::required) noexcept : needed(needed_value) {}
+	};
 
 	inline constexpr property_t property;
+	inline constexpr property_t optional_property{ presence::optional };
 
-	struct config_t : property_t {};
+	// What a program is configured with. Required: a configuration says everything.
+	struct config_t : property_t
+	{
+		constexpr config_t(presence needed_value = presence::required) noexcept : property_t(needed_value) {}
+	};
 
 	inline constexpr config_t config;
+	inline constexpr config_t optional_config{ presence::optional };
 
-	struct save_t : property_t {};
+	// What a program saves and loads. Optional: an older save does not know the newer properties.
+	struct save_t : property_t
+	{
+		constexpr save_t(presence needed_value = presence::optional) noexcept : property_t(needed_value) {}
+	};
 
 	inline constexpr save_t save;
+	inline constexpr save_t required_save{ presence::required };
 
 	struct properties_t {};
 
@@ -161,6 +190,46 @@ namespace multiform
 		return false;
 	}
 
+	namespace detail
+	{
+		template <auto annotation>
+		inline constexpr presence presence_in = annotation.needed;
+	}
+
+	// Whether the property is required, as its annotations of the group G and of the groups derived
+	// from G say. With no group named every group of the property is asked, and they must agree.
+	// A property without an annotation of its own, in a class marked with mf::properties, is required.
+	template <typename G = property_t>
+	[[nodiscard]] consteval presence presence_of(std::meta::info member)
+	{
+		static_assert(std::is_base_of_v<property_t, G>, "multiform: mf::presence_of takes a property group such as mf::save_t");
+		bool found = false;
+		presence result = presence::required;
+		if (detail::can_be_annotated(member))
+		{
+			for (std::meta::info annotation : std::meta::annotations_of(member))
+			{
+				const std::meta::info type = std::meta::remove_cv(std::meta::type_of(annotation));
+				if (!std::meta::is_same_type(type, ^^G) && !(std::meta::is_class_type(type) && std::meta::is_base_of_type(^^G, type)))
+				{
+					continue;
+				}
+				const presence here = std::meta::extract<presence>(std::meta::substitute(^^detail::presence_in, { std::meta::constant_of(annotation) }));
+				if (found && here != result)
+				{
+					detail::fail(member, "the groups of the property disagree on whether it is required; say it on each of them, for example mf::required_save or mf::optional_config, or ask about one group");
+				}
+				found = true;
+				result = here;
+			}
+		}
+		if (!found && !std::same_as<G, property_t>)
+		{
+			detail::fail(member, "the property is not in the group '" + std::string(std::meta::display_string_of(^^G)) + "'");
+		}
+		return result;
+	}
+
 	struct property_filter {};
 
 	namespace detail
@@ -194,6 +263,10 @@ namespace multiform
 			{
 				return annotation_kind::properties;
 			}
+			if (std::meta::is_same_type(type, ^^presence))
+			{
+				fail(entity, "mf::required and mf::optional are not annotations and would be ignored; give one to the group: mf::required_save, mf::optional_config, or network_t{ mf::presence::optional } for a group of your own");
+			}
 			if (std::meta::is_same_type(type, ^^property_filter) || is_derived_type(type, ^^property_filter))
 			{
 				fail(entity, "a property filter is not an annotation; mark the field with mf::property or a group such as mf::save");
@@ -204,6 +277,10 @@ namespace multiform
 			}
 			if (std::meta::is_same_type(type, ^^property_t) || is_derived_type(type, ^^property_t))
 			{
+				if (!std::meta::is_convertible_type(std::meta::add_pointer(type), ^^property_t*))
+				{
+					fail(entity, "a group derives from one group: a group with two would have two answers to whether its property is required; mark the field with both groups instead, [[=mf::save, =mf::config]]");
+				}
 				return annotation_kind::property;
 			}
 			return annotation_kind::foreign;

@@ -41,7 +41,7 @@ Such limits are listed under Known limitations, "Limits of the language", each w
 | Module | Header | Contents |
 |---|---|---|
 | Core | `<multiform/core.h>` | annotations, property lists with bases, names, enums, `type_info` with base types |
-| Serialization | `<multiform/serialization.h>` | a tree of values that does not depend on a format, and writing the properties of an object into it. In progress: reading, containers and the formats are not there yet |
+| Serialization | `<multiform/serialization.h>` | a tree of values that does not depend on a format, writing the properties of an object into it and reading them back. In progress: containers and the formats are not there yet |
 
 Namespace `multiform`. The module header `<multiform/core.h>` also declares the short alias `mf`; the individual headers do not. The header of a module is `<multiform/[module].h>`; its parts are `<multiform/[module]/[header].h>`.
 
@@ -101,6 +101,7 @@ int main()
 | a field is a property | `[[=mf::property]]`, or a group: `[[=mf::save]]`, `[[=mf::config]]` |
 | every field of a class is a property | `[[=mf::properties]]` on the class |
 | your own group | `struct network_t : mf::property_t {}; inline constexpr network_t network;` |
+| a property that must be present where an object is read from | said by the group: `mf::property` and `mf::config` are required, `mf::save` is optional; a field can say otherwise: `[[=mf::required_save]]`, `[[=mf::optional_config]]`, `[[=mf::optional_property]]`, and for a group of your own `[[=network_t{ mf::presence::optional }]]`; `mf::presence_of<group>(member)` asks |
 | select properties | `mf::all`, `mf::only<group>`, `mf::except<group>`, combined with `&&`, `\|\|`, `!` |
 | your own filter | a type derived from `mf::property_filter` with `static consteval bool accepts(std::meta::info)` |
 | visit with the description of the property | `mf::for_each_property_info(object, [](auto property, auto& value) {...})` |
@@ -139,7 +140,7 @@ mf::for_each_property_info(player, [](auto property, auto& value)
 
 ## Serialization
 
-The module is being built step by step; this section describes what exists. A demo is in `src/serialization/demo`: an object with objects inside, written into one tree that is printed as JSON, as lines, measured as a binary packet and compared with a later tree.
+The module is being built step by step; this section describes what exists. A demo is in `src/serialization/demo`: an object with objects inside, written into one tree that is printed as JSON, as lines, measured as a binary packet and compared with a later tree. Then the object is restored from the tree, and commands change it through a group of their own, with the commands that reach for anything else refused.
 
 Serialization has two independent halves. An object is written into a tree of values, `mf::serialization::value`, and a format such as JSON or a binary one turns the tree into bytes. The tree knows nothing about a format, and a format knows nothing about reflection.
 
@@ -156,16 +157,42 @@ struct player
 const std::expected<mf::serialization::value, mf::serialization::write_failure> tree = mf::serialization::to_value(player{});
 // a record with the entries name = "Ada", hp = 100
 
-mf::serialization::to_value(player{}, mf::only<mf::config>);   // another filter: volume = 0.5
+mf::serialization::to_value<mf::config_t>(player{});            // another group: volume = 0.5
+
+const std::expected<player, mf::serialization::read_failure> read = mf::serialization::from_value<player>(*tree);
+
+player existing;
+mf::serialization::update_from_value(existing, change);         // std::expected<void, read_failure>
 ```
 
-- `to_value` writes the properties of the group `mf::save`; a filter as the second argument selects others. When no property is selected it is a compile error, because an empty result is more likely a forgotten annotation.
+Writing:
+
+
+- **The properties to write and to read are named by one property group**, a template argument: `to_value(object)` and `from_value<T>(tree)` take the group `mf::save`, `to_value<mf::config_t>(object)` and `from_value<T, mf::config_t>(tree)` another one, `mf::property_t` every property. A filter cannot be given, so what is written and what is read are named by the same word and cannot drift apart; for a special set of fields declare a group and mark them. When the group selects no property it is a compile error, because an empty result is more likely a forgotten annotation.
 - A `value` is one of: null, boolean, integer, unsigned integer, real, text, array, record. A record is a list of named values, called entries; it is what JSON calls an object. The kind follows the type that was given and is never converted: `value(1)`, `value(1u)` and `value(1.0)` are three different values, and `as_integer()` of a real is `value_error::another_kind`.
 - A record keeps its entries in the order of adding and does not take a name twice: `record::add` returns `record_error::duplicate_name`.
 - An enum is written as the name of its enumerator. A value that is not an enumerator gives `write_error::unknown_enumerator` together with the name of the property.
 - Written now: `bool`, integers up to 64 bits, `float`, `double`, `std::string`, `std::string_view`, enums and objects with properties. A field of any other type is a compile error that names the field.
-- A property whose type is a class with properties becomes a record inside the record. The filter of the call is applied inside too, and an inner object in which it selects nothing is a compile error. A class without properties is not written: the library cannot know what to take from it.
+- A property whose type is a class with properties becomes a record inside the record. The group of the call is applied inside too, and an inner object in which it selects nothing is a compile error. A class without properties is not written: the library cannot know what to take from it.
 - An error carries the place as a `path`: a list of steps, each the name of an entry or the index of an element. For an error inside an object the path starts at the outer one. `to_string(path)` gives a text for a person, `antenna.state`; the list itself stays exact when a name contains a dot.
+Reading:
+
+- `from_value<T>(tree)` creates an object. The record must have an entry for every selected property that is required, and no entry that is not a selected property. A property without an entry, and a property that is not selected, keep the value the type gives them by default. The type needs a default constructor.
+- **Whether a property is required is said by its group.** A configuration says everything, so `mf::config` is required; an older save does not know the newer properties, so `mf::save` is optional. `mf::property` and a group of your own are required. A field says otherwise where it is marked: `[[=mf::required_save]] int version;`, `[[=mf::optional_config]] int brightness;`. These are objects of the same types `mf::save_t` and `mf::config_t`, so the filters `mf::only<mf::save>` and `mf::only<mf::config>` select them as before; for a group of your own write `[[=network_t{ mf::presence::optional }]]` or declare such an object next to the group. A group of your own that is optional by default gives its constructor that default, as `mf::save_t` does.
+- A property in two groups is asked about the group of the call: with `[[=mf::save, =mf::config]] int level`, `from_value<T>(tree)` does not need `level` and `from_value<T, mf::config_t>(tree)` does.
+- An object inside follows the same rule: when it is optional and has no entry it keeps its default, and when it has an entry its own required properties must be there.
+- `update_from_value(object, tree)` changes an object that exists. Every entry must be a selected property; a selected property without an entry keeps its value, required or not. **Either every entry is applied or the object is not changed**: the function changes a copy and puts it back, so the type needs a copy constructor and a move assignment.
+- **An entry that is not a selected property is an error, `read_error::unknown_entry`, and is never skipped.** The group of reading is independent of the group of writing, so it can say what a caller may change: with `[[=mf::save, =owner_write]] email` and `[[=mf::save, =admin_write]] balance`, `update_from_value<owner_write_t>(account, tree)` refuses a tree that names `balance` and leaves the account as it was. Who the caller is stays the decision of the program; the library guarantees only that nothing outside the group is read.
+- The group is applied inside objects too, as in writing, so the type of an inner object carries the same groups on its fields.
+- Entries are found by name, in any order.
+- Nothing is converted between kinds. A boolean is read from a boolean, a text from a text, an enum from the name of an enumerator (`unknown_enumerator` otherwise), an object from a record; anything else is `another_kind`.
+- An integer property takes an integer of either kind when it fits, `out_of_range` otherwise, and never a real, even `3.0`.
+- A real property takes a real. It also takes an integer when the result is exactly the same number, up to 2 to the power 53, because a text format cannot tell `5` from `5.0`; a larger integer is `loses_precision`.
+- A `float` property takes a real only when the `float` is exactly the same number: `0.25` is read, `0.1` written as a `double` is `loses_precision`, a number beyond the range of `float` is `out_of_range`. What `to_value` wrote from a `float` is always read back.
+- A const field, a `std::string_view`, a character type and `long double` cannot be read: a compile error that names the field.
+
+The tree:
+
 - `as_text()`, `as_array()`, `as_record()` and `record::entries()` return views into the value, so calling them on a temporary value is a compile error: the view would outlive it.
 - A real can be infinite or not a number, and the tree keeps it. In a comparison a real that is not a number is equal to another such real, so a tree is always equal to its copy; otherwise reals compare as numbers. A format that cannot store such a real will report an error and will not replace it.
 - `char`, `wchar_t` and `char8_t`, `char16_t`, `char32_t` are rejected: a character is either a text or a small number, and the library does not guess. `std::int8_t` and `std::uint8_t` are numbers.
@@ -288,7 +315,7 @@ Defined behaviour to keep in mind. Nothing here is silent; these are the rules a
 - `mf::type_name` on a class is also the prefix of the names of its nested types.
 - A field of a struct type is a property only if the field itself is marked; marks inside the field's type do not make the field a property.
 - Only public bases are listed in `type_info::bases` and seen by `derives_from`. Properties of private and protected bases are still properties of the object.
-- **`mf::only` and `mf::except` select by the type of the group, not by its value.** A group used there must be an empty type. A group with data can still mark a field and be read with `annotation_of`, but it is rejected in `mf::only` and `mf::except`. `mf::only<mf::property>` selects every property, also the ones made by `mf::properties` on the class. To select by a value of an annotation write a filter with `accepts`.
+- **`mf::only` and `mf::except` select by the type of the group, not by its value.** A group used there has no data of its own, and it is named alone: `mf::only<mf::required_save>` is a compile error, because it would select the same as `mf::only<mf::save>`. A group derives from one group. A group with data can still mark a field and be read with `annotation_of`, but it is rejected in `mf::only` and `mf::except`. `mf::only<mf::property>` selects every property, also the ones made by `mf::properties` on the class. To select by a value of an annotation write a filter with `accepts`.
 - Property names are unique in the whole type, bases included, whatever the filter: two properties with one name are an error even when they are in different groups and are never requested together.
 - Enums are checked as far as the operation needs: `count`, `values` and `contains` check the annotations of the enum and of every enumerator; `names`, `to_string` and `from_string` also require the names to be unique, and `to_string` requires the values to be unique. `enumerator_name_of` checks the enum and the one enumerator it is given.
 - A function whose result can be absent returns `std::expected`, never a default value. The error type belongs to the part that reports it: `annotation_of` gives `mf::annotation_error::not_found`, `enums::to_string` gives `mf::enums::error::unknown_value` for a value that is not an enumerator, and `enums::from_string` gives `mf::enums::error::unknown_name`. The calls chain with `and_then`, `transform` and `value_or`.

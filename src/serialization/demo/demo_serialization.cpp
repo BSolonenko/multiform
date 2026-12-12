@@ -2,6 +2,8 @@
 // an antenna. It is written once into a tree of values, and the same tree is then printed as
 // JSON, printed as "path = value" lines, measured as a binary packet and compared with a later
 // tree. None of the four tools knows the type "probe": they see the tree only.
+// Then the tree goes the other way: the probe is restored from it, and commands from Earth
+// change the probe, but only the properties that Earth is allowed to change.
 //
 // The three "formats" here are written for the demo in a few lines each;
 // the real formats will be parts of the module.
@@ -11,10 +13,12 @@
 #include <cstddef>
 #include <cstdint>
 #include <format>
+#include <initializer_list>
 #include <iostream>
 #include <span>
 #include <string>
 #include <string_view>
+#include <utility>
 
 namespace sr = mf::serialization;
 
@@ -38,25 +42,29 @@ namespace mission
 	struct telemetry_t : mf::property_t {};
 	inline constexpr telemetry_t telemetry;
 
+	// Another group: what a command from Earth may change.
+	struct command_t : mf::property_t {};
+	inline constexpr command_t command;
+
 	struct vector
 	{
-		[[=mf::save, =telemetry]] double x = 0;
-		[[=mf::save, =telemetry]] double y = 0;
-		[[=mf::save, =telemetry]] double z = 0;
+		[[=mf::save, =telemetry, =command]] double x = 0;
+		[[=mf::save, =telemetry, =command]] double y = 0;
+		[[=mf::save, =telemetry, =command]] double z = 0;
 	};
 
 	struct power
 	{
 		[[=mf::save, =telemetry]] float battery = 87.5f;
 		[[=mf::save]] double solar_output = 41.2;
-		[[=mf::save]] bool heater_on = false;
+		[[=mf::save, =command]] bool heater_on = false;
 	};
 
 	struct antenna
 	{
-		[[=mf::save, =telemetry]] dish state = dish::tracking;
+		[[=mf::save, =telemetry, =command]] dish state = dish::tracking;
 		[[=mf::save, =telemetry]] float signal = -91.5f;
-		[[=mf::save]] vector pointing{ 0.12, -0.98, 0.15 };
+		[[=mf::save, =command]] vector pointing{ 0.12, -0.98, 0.15 };
 	};
 
 	struct probe
@@ -64,10 +72,10 @@ namespace mission
 		[[=mf::save]] std::string name = "Kobzar-1";
 		[[=mf::save]] std::string target = "Europa";
 		[[=mf::save, =telemetry]] std::uint32_t mission_day = 812;
-		[[=mf::save, =telemetry]] mode current_mode = mode::cruise;
+		[[=mf::save, =telemetry, =command]] mode current_mode = mode::cruise;
 		[[=mf::save, =telemetry]] vector position{ 512.4e6, -361.9e6, 12.7e6 };
-		[[=mf::save, =telemetry, =mf::rename("power")]] power power_system;
-		[[=mf::save, =telemetry, =mf::rename("antenna")]] antenna main_antenna;
+		[[=mf::save, =telemetry, =command, =mf::rename("power")]] power power_system;
+		[[=mf::save, =telemetry, =command, =mf::rename("antenna")]] antenna main_antenna;
 		std::uint64_t packets_sent = 0;   // not a property: never written
 	};
 }
@@ -223,6 +231,38 @@ namespace tools
 	}
 }
 
+namespace tools
+{
+	// A tree written by hand, as a command that came from Earth would be after its format was parsed.
+	sr::value record_of(std::initializer_list<sr::entry> entries)
+	{
+		sr::record result;
+		for (const sr::entry& entry : entries)
+		{
+			result.add(entry.name, entry.content).value();
+		}
+		return sr::value(std::move(result));
+	}
+
+	// Applies a command with the filter 'command' and says what happened.
+	void send(mission::probe& target, const sr::value& order)
+	{
+		std::cout << "  " << json(order) << '\n';
+		const sr::value before = sr::to_value(target).value();
+		const auto done = sr::update_from_value<mission::command_t>(target, order);
+		const sr::value after = sr::to_value(target).value();
+		if (done)
+		{
+			std::cout << "  accepted:\n";
+			print_changes(before, after, "  ");
+		}
+		else
+		{
+			std::cout << "  refused: " << mf::enums::to_string(done.error().reason).value_or("?") << " at '" << sr::to_string(done.error().where) << "'; the probe is " << (before == after ? "not changed" : "CHANGED") << '\n';
+		}
+	}
+}
+
 int main()
 {
 	using namespace mission;
@@ -238,7 +278,7 @@ int main()
 	tools::print_lines(snapshot);
 
 	std::cout << "\n3. The packet for Earth: the group 'telemetry', also inside the objects\n";
-	const sr::value packet = sr::to_value(kobzar, mf::only<telemetry>).value();
+	const sr::value packet = sr::to_value<telemetry_t>(kobzar).value();
 	std::cout << "  " << tools::json(packet) << '\n';
 	std::cout << "  as JSON: snapshot " << tools::json(snapshot).size() << " bytes, packet " << tools::json(packet).size() << " bytes\n";
 	std::cout << "  packed:  snapshot " << tools::packed_size(snapshot) << " bytes, packet " << tools::packed_size(packet) << " bytes\n";
@@ -265,8 +305,34 @@ int main()
 	std::cout << "\n6. The probe goes to the safe mode, and the packet is written again\n";
 	kobzar.main_antenna.state = dish::stowed;
 	kobzar.current_mode = mode::safe;
-	const auto recovered = sr::to_value(kobzar, mf::only<telemetry>).transform(tools::json);
+	const auto recovered = sr::to_value<telemetry_t>(kobzar).transform(tools::json);
 	std::cout << "  " << recovered.value_or("not written") << '\n';
+
+	std::cout << "\n7. After a restart the probe is created again from the tree it saved\n";
+	const sr::value saved = sr::to_value(kobzar).value();
+	const auto restored = sr::from_value<probe>(saved);
+	if (restored)
+	{
+		std::cout << "  restored '" << restored->name << "', day " << restored->mission_day << "; written again it gives " << (sr::to_value(*restored) == saved ? "the same tree" : "ANOTHER tree") << '\n';
+		std::cout << "  packets_sent is not a property, so it starts again from " << restored->packets_sent << '\n';
+	}
+
+	std::cout << "\n8. A command from Earth changes what the group 'command' allows, also inside the objects\n";
+	tools::send(kobzar, tools::record_of({
+		{ "current_mode", "science" },
+		{ "power", tools::record_of({ { "heater_on", false } }) },
+		{ "antenna", tools::record_of({ { "state", "deployed" }, { "pointing", tools::record_of({ { "z", 0.5 } }) } }) },
+	}));
+
+	std::cout << "\n9. A command that tries to change what Earth may not: the day of the mission\n";
+	tools::send(kobzar, tools::record_of({ { "current_mode", "cruise" }, { "mission_day", 1 } }));
+
+	std::cout << "\n10. The same for a property inside an object: the battery cannot be set by a command\n";
+	tools::send(kobzar, tools::record_of({ { "power", tools::record_of({ { "heater_on", true }, { "battery", 100.0 } }) } }));
+
+	std::cout << "\n11. Commands damaged on the way: a misspelled mode, a number instead of a flag\n";
+	tools::send(kobzar, tools::record_of({ { "current_mode", "sience" } }));
+	tools::send(kobzar, tools::record_of({ { "antenna", tools::record_of({ { "state", "stowed" } }) }, { "power", tools::record_of({ { "heater_on", 1 } }) } }));
 }
 
 // The program prints:
@@ -336,3 +402,29 @@ int main()
 //
 // 6. The probe goes to the safe mode, and the packet is written again
 //   {"mission_day": 852, "current_mode": "safe", "position": {"x": 1100000, "y": -4e+05, "z": 2e+05}, "power": {"battery": 79.25}, "antenna": {"state": "stowed", "signal": -97}}
+//
+// 7. After a restart the probe is created again from the tree it saved
+//   restored 'Kobzar-1', day 852; written again it gives the same tree
+//   packets_sent is not a property, so it starts again from 0
+//
+// 8. A command from Earth changes what the group 'command' allows, also inside the objects
+//   {"current_mode": "science", "power": {"heater_on": false}, "antenna": {"state": "deployed", "pointing": {"z": 0.5}}}
+//   accepted:
+//     current_mode            safe -> science
+//     power.heater_on         true -> false
+//     antenna.state           stowed -> deployed
+//     antenna.pointing.z      0.21 -> 0.5
+//
+// 9. A command that tries to change what Earth may not: the day of the mission
+//   {"current_mode": "cruise", "mission_day": 1}
+//   refused: unknown_entry at 'mission_day'; the probe is not changed
+//
+// 10. The same for a property inside an object: the battery cannot be set by a command
+//   {"power": {"heater_on": true, "battery": 100}}
+//   refused: unknown_entry at 'power.battery'; the probe is not changed
+//
+// 11. Commands damaged on the way: a misspelled mode, a number instead of a flag
+//   {"current_mode": "sience"}
+//   refused: unknown_enumerator at 'current_mode'; the probe is not changed
+//   {"antenna": {"state": "stowed"}, "power": {"heater_on": 1}}
+//   refused: another_kind at 'power.heater_on'; the probe is not changed

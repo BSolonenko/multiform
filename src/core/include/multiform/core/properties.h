@@ -32,7 +32,8 @@ namespace multiform
 	struct only_t : property_filter
 	{
 		static_assert(std::is_base_of_v<property_t, G>, "multiform: mf::only takes a property group such as mf::save");
-		static_assert(std::is_empty_v<G>, "multiform: mf::only selects by the type of the group and ignores its value, so a group must be an empty type; to select by a value write a filter with accepts()");
+		static_assert(std::is_convertible_v<G*, property_t*>, "multiform: a group derives from one group: a group with two would have two answers to whether its property is required; mark the field with both groups instead, [[=mf::save, =mf::config]]");
+		static_assert(sizeof(G) == sizeof(property_t), "multiform: mf::only selects by the type of the group and ignores its value, so a group cannot have data of its own; to select by a value write a filter with accepts()");
 
 		static consteval bool accepts(std::meta::info member)
 		{
@@ -40,14 +41,30 @@ namespace multiform
 		}
 	};
 
+	namespace detail
+	{
+		// mf::only<mf::required_save> would select exactly what mf::only<mf::save> selects.
+		template <typename Selector, auto group>
+		consteval Selector selector_of()
+		{
+			using type = std::remove_cv_t<decltype(group)>;
+			if constexpr (std::is_convertible_v<type*, property_t*> && std::default_initializable<type>)
+			{
+				static_assert(group.needed == type{}.needed, "multiform: mf::only and mf::except select by the type of the group and not by whether a property is required, so mf::only<mf::required_save> would select the same as mf::only<mf::save>; name the group alone: mf::only<mf::save>");
+			}
+			return {};
+		}
+	}
+
 	template <auto group>
-	inline constexpr only_t<std::remove_cv_t<decltype(group)>> only;
+	inline constexpr only_t<std::remove_cv_t<decltype(group)>> only = detail::selector_of<only_t<std::remove_cv_t<decltype(group)>>, group>();
 
 	template <typename G>
 	struct except_t : property_filter
 	{
 		static_assert(std::is_base_of_v<property_t, G>, "multiform: mf::except takes a property group such as mf::save");
-		static_assert(std::is_empty_v<G>, "multiform: mf::except selects by the type of the group and ignores its value, so a group must be an empty type; to select by a value write a filter with accepts()");
+		static_assert(std::is_convertible_v<G*, property_t*>, "multiform: a group derives from one group: a group with two would have two answers to whether its property is required; mark the field with both groups instead, [[=mf::save, =mf::config]]");
+		static_assert(sizeof(G) == sizeof(property_t), "multiform: mf::except selects by the type of the group and ignores its value, so a group cannot have data of its own; to select by a value write a filter with accepts()");
 
 		static consteval bool accepts(std::meta::info member)
 		{
@@ -56,7 +73,7 @@ namespace multiform
 	};
 
 	template <auto group>
-	inline constexpr except_t<std::remove_cv_t<decltype(group)>> except;
+	inline constexpr except_t<std::remove_cv_t<decltype(group)>> except = detail::selector_of<except_t<std::remove_cv_t<decltype(group)>>, group>();
 
 	template <filter A, filter B>
 	struct both_t : property_filter

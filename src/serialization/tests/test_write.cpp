@@ -94,6 +94,28 @@ namespace write_test
 	}
 }
 
+namespace write_test
+{
+	struct with_data_t : mf::property_t
+	{
+		int number = 0;
+	};
+
+	struct of_two_groups_t : mf::save_t, mf::config_t {};
+}
+
+static_assert(sr::detail::property_group<mf::property_t>);
+static_assert(sr::detail::property_group<mf::save_t>);
+static_assert(sr::detail::property_group<mf::config_t>);
+static_assert(sr::detail::property_group<write_test::network_t>);
+static_assert(!sr::detail::property_group<mf::all_t>);
+static_assert(!sr::detail::property_group<mf::only_t<mf::save_t>>);
+static_assert(!sr::detail::property_group<mf::properties_t>);
+static_assert(!sr::detail::property_group<mf::presence>);
+static_assert(!sr::detail::property_group<int>);
+static_assert(!sr::detail::property_group<write_test::with_data_t>);
+static_assert(!sr::detail::property_group<write_test::of_two_groups_t>);
+
 static_assert(sr::detail::written_as_record<write_test::position>);
 static_assert(sr::detail::written_as_record<write_test::soldier>);
 static_assert(!sr::detail::written_as_record<std::string>);
@@ -125,9 +147,8 @@ TEST(write, the_saved_properties_are_written_with_their_names_and_kinds)
 TEST(write, another_filter_selects_other_properties)
 {
 	const write_test::player player;
-	EXPECT_EQ(sr::to_value(player, mf::only<mf::config>), write_test::record_of({ { "volume", 5 } }));
-	EXPECT_EQ(sr::to_value(player, mf::only<write_test::network>), write_test::record_of({ { "team", "navy" }, { "port", 8080u } }));
-	EXPECT_EQ(sr::to_value(player, mf::only<mf::save> && mf::only<write_test::network>), write_test::record_of({ { "team", "navy" } }));
+	EXPECT_EQ(sr::to_value<mf::config_t>(player), write_test::record_of({ { "volume", 5 } }));
+	EXPECT_EQ(sr::to_value<write_test::network_t>(player), write_test::record_of({ { "team", "navy" }, { "port", 8080u } }));
 }
 
 TEST(write, a_value_that_is_not_an_enumerator_is_an_error_with_the_name_of_the_property)
@@ -157,7 +178,7 @@ TEST(write, a_property_that_is_an_object_becomes_a_record_inside)
 TEST(write, the_filter_is_applied_to_the_objects_inside_too)
 {
 	const write_test::soldier soldier;
-	EXPECT_EQ(sr::to_value(soldier, mf::only<write_test::network>), write_test::record_of({
+	EXPECT_EQ(sr::to_value<write_test::network_t>(soldier), write_test::record_of({
 		{ "place", write_test::record_of({ { "x", 1.5 }, { "y", -2.0 } }) },
 		{ "gun", write_test::record_of({ { "owner", "red" } }) },
 	}));

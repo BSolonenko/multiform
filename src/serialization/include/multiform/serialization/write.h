@@ -33,14 +33,14 @@ namespace multiform::serialization
 	namespace detail
 	{
 		template <typename T>
-		concept written_as_it_is = std::same_as<T, bool> || signed_number<T> || unsigned_number<T> || real_number<T> || text<T>;
+		concept written_as_it_is = std::same_as<T, bool> || integer_number<T> || real_number<T> || text<T>;
 
 		// A class that marks at least one of its fields as a property is written as a record.
 		// property_count of a type that is not a class is a compile error, so the class is checked first.
 		template <typename T>
 		concept written_as_record = std::is_class_v<T> && property_count<T> != 0;
 
-		template <typename Field>
+		template <without_qualifiers Field>
 		consteval std::string_view unsupported_message(std::meta::info member)
 		{
 			std::string reason;
@@ -61,16 +61,17 @@ namespace multiform::serialization
 
 		consteval std::string_view nothing_selected_message(std::meta::info type)
 		{
-			return std::define_static_string("multiform: '" + std::string(std::meta::display_string_of(type)) + "': no property is selected, so nothing would be written; serialization writes the properties of the group mf::save unless another filter is given");
+			return std::define_static_string("multiform: '" + std::string(std::meta::display_string_of(type)) + "': no property is selected, so nothing would be written; serialization writes the properties of the group mf::save unless another group is named, as in to_value<mf::config_t>(object)");
 		}
 	}
 
-	// Writes the selected properties of an object into a value of the kind record.
-	// The properties of the group mf::save are written unless another filter is given.
-	// A property that is itself an object with properties becomes a record inside, written with the same filter.
-	template <typename T, typename Filter = only_t<save_t>>
-	[[nodiscard]] std::expected<value, write_failure> to_value(const T& source, Filter = {})
+	// Writes the properties of one group into a value of the kind record: to_value(object) writes the
+	// group mf::save, to_value<mf::config_t>(object) another one, to_value<mf::property_t>(object) every property.
+	// A property that is itself an object with properties becomes a record inside, written with the same group.
+	template <detail::property_group Group = save_t, typename T>
+	[[nodiscard]] std::expected<value, write_failure> to_value(const T& source)
 	{
+		using Filter = only_t<Group>;
 		if constexpr (properties_of<T, Filter>().empty())
 		{
 			static_assert(false, detail::nothing_selected_message(^^T));
@@ -95,7 +96,7 @@ namespace multiform::serialization
 			}
 			else if constexpr (detail::written_as_record<field>)
 			{
-				auto inner = to_value(source.[:member:], Filter{});
+				auto inner = to_value<Group>(source.[:member:]);
 				if (!inner)
 				{
 					inner.error().where.insert(inner.error().where.begin(), std::string(property_name_of(member)));
