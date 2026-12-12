@@ -57,6 +57,10 @@ namespace multiform::serialization
 			{
 				reason = "a long double does not fit the real number of serialization::value without a loss; use double";
 			}
+			else if constexpr (is_optional_of_optional<Field>)
+			{
+				reason = "an optional of an optional has two ways to be empty and the tree has one null, so one of them would be lost; use one std::optional";
+			}
 			else if constexpr (collection_of<Field> == collection::unordered)
 			{
 				reason = "the order of the elements of an unordered container is not a part of its value, so two equal containers would give two different trees; use std::set or std::map";
@@ -67,7 +71,7 @@ namespace multiform::serialization
 			}
 			else
 			{
-				reason = "serialization cannot write the type '" + std::string(std::meta::display_string_of(std::meta::dealias(^^Field))) + "' yet; it writes bool, integers, float, double, std::string, std::string_view, enums, classes with properties, and the ordered containers, std::pair, std::tuple, std::stack and std::queue of these";
+				reason = "serialization cannot write the type '" + std::string(std::meta::display_string_of(std::meta::dealias(^^Field))) + "' yet; it writes bool, integers, float, double, std::string, std::string_view, enums, classes with properties, and the ordered containers, std::pair, std::tuple, std::stack, std::queue and std::optional of these";
 			}
 			return std::define_static_string("multiform: '" + std::string(std::meta::display_string_of(member)) + "': " + reason);
 		}
@@ -165,6 +169,14 @@ namespace multiform::serialization
 			else if constexpr (collection_of<T> == collection::adapter)
 			{
 				return written<Group>(container_inside<T>::of(source));
+			}
+			else if constexpr (collection_of<T> == collection::optional)
+			{
+				if (!source.has_value())
+				{
+					return value();
+				}
+				return written<Group>(*source);
 			}
 			else if constexpr (collection_of<T> == collection::tuple)
 			{

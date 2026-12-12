@@ -9,6 +9,7 @@
 #include <initializer_list>
 #include <list>
 #include <map>
+#include <optional>
 #include <queue>
 #include <set>
 #include <stack>
@@ -76,6 +77,26 @@ namespace collections_test
 		[[=mf::save]] std::stack<int> stack;
 
 		friend bool operator==(const small&, const small&) = default;
+	};
+
+	struct maybe
+	{
+		[[=mf::save]] std::optional<int> number;
+		[[=mf::save]] std::optional<std::string> name;
+		[[=mf::save]] std::optional<item> thing;
+		[[=mf::save]] std::optional<std::vector<int>> list;
+		[[=mf::save]] std::vector<std::optional<int>> holes;
+		[[=mf::save]] int plain = 1;
+
+		friend bool operator==(const maybe&, const maybe&) = default;
+	};
+
+	struct maybe_needed
+	{
+		[[=mf::config]] std::optional<int> number;
+		[[=mf::optional_config]] std::optional<int> extra;
+
+		friend bool operator==(const maybe_needed&, const maybe_needed&) = default;
 	};
 
 	struct strict
@@ -288,4 +309,75 @@ TEST(collections, an_element_is_always_created_so_its_required_properties_are_ne
 	const sr::value complete = record_of({ { "items", array_of({ record_of({ { "name", "new" }, { "count", 2 } }) }) } });
 	ASSERT_TRUE(sr::update_from_value<mf::config_t>(strict, complete).has_value());
 	EXPECT_EQ(strict.items, (std::vector<collections_test::strict_item>{ { "new", 2 } }));
+}
+
+TEST(collections, an_empty_optional_is_null_and_a_filled_one_is_its_content)
+{
+	using collections_test::array_of;
+	using collections_test::record_of;
+
+	const collections_test::maybe empty;
+	const auto written_empty = sr::to_value(empty);
+	ASSERT_TRUE(written_empty.has_value());
+	EXPECT_EQ(*written_empty, record_of({ { "number", sr::value() }, { "name", sr::value() }, { "thing", sr::value() }, { "list", sr::value() }, { "holes", array_of({}) }, { "plain", 1 } }));
+
+	collections_test::maybe filled;
+	filled.number = 5;
+	filled.name = "";
+	filled.thing = collections_test::item{ "nail", 2 };
+	filled.list = std::vector<int>{};
+	filled.holes = { 1, std::nullopt, 3 };
+	const auto written = sr::to_value(filled);
+	ASSERT_TRUE(written.has_value());
+	EXPECT_EQ(*written, record_of({
+		{ "number", 5 },
+		{ "name", "" },
+		{ "thing", record_of({ { "name", "nail" }, { "count", 2 } }) },
+		{ "list", array_of({}) },
+		{ "holes", array_of({ 1, sr::value(), 3 }) },
+		{ "plain", 1 },
+	}));
+
+	const auto read_empty = sr::from_value<collections_test::maybe>(*written_empty);
+	ASSERT_TRUE(read_empty.has_value());
+	EXPECT_EQ(*read_empty, empty);
+	const auto read = sr::from_value<collections_test::maybe>(*written);
+	ASSERT_TRUE(read.has_value());
+	EXPECT_EQ(*read, filled);
+}
+
+TEST(collections, null_is_taken_by_an_optional_only)
+{
+	using collections_test::array_of;
+	using collections_test::failure_of;
+	using collections_test::maybe;
+	using collections_test::record_of;
+
+	EXPECT_EQ(failure_of<maybe>(record_of({ { "plain", sr::value() } })), (sr::read_failure{ sr::read_error::another_kind, { "plain" } }));
+	EXPECT_EQ(failure_of<maybe>(record_of({ { "number", "five" } })), (sr::read_failure{ sr::read_error::another_kind, { "number" } }));
+	EXPECT_EQ(failure_of<maybe>(record_of({ { "thing", record_of({ { "count", true } }) } })), (sr::read_failure{ sr::read_error::another_kind, { "thing", "count" } }));
+	EXPECT_EQ(failure_of<maybe>(record_of({ { "holes", array_of({ sr::value(), 1.5 }) } })), (sr::read_failure{ sr::read_error::another_kind, { "holes", std::size_t{ 1 } } }));
+	EXPECT_EQ(failure_of<collections_test::small>(record_of({ { "numbers", array_of({ 1, sr::value() }) } })), (sr::read_failure{ sr::read_error::another_kind, { "numbers", std::size_t{ 1 } } }));
+	EXPECT_EQ(failure_of<collections_test::small>(record_of({ { "items", sr::value() } })), (sr::read_failure{ sr::read_error::another_kind, { "items" } }));
+}
+
+TEST(collections, an_entry_that_is_absent_and_an_entry_that_is_null_are_different)
+{
+	using collections_test::record_of;
+
+	const auto without = sr::from_value<collections_test::maybe_needed, mf::config_t>(record_of({}));
+	ASSERT_FALSE(without.has_value());
+	EXPECT_EQ(without.error(), (sr::read_failure{ sr::read_error::missing_entry, { "number" } }));
+	const auto with_null = sr::from_value<collections_test::maybe_needed, mf::config_t>(record_of({ { "number", sr::value() } }));
+	ASSERT_TRUE(with_null.has_value());
+	EXPECT_EQ(*with_null, collections_test::maybe_needed{});
+
+	collections_test::maybe maybe;
+	maybe.number = 5;
+	maybe.name = "kept";
+	maybe.thing = collections_test::item{ "old", 9 };
+	ASSERT_TRUE(sr::update_from_value(maybe, record_of({ { "number", sr::value() }, { "thing", record_of({ { "name", "new" } }) } })).has_value());
+	EXPECT_EQ(maybe.number, std::nullopt);
+	EXPECT_EQ(maybe.name, "kept");
+	EXPECT_EQ(maybe.thing, (collections_test::item{ "new", 7 }));
 }

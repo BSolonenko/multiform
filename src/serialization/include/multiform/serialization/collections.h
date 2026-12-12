@@ -7,6 +7,7 @@
 #include <list>
 #include <map>
 #include <meta>
+#include <optional>
 #include <queue>
 #include <set>
 #include <stack>
@@ -29,6 +30,7 @@ namespace multiform::serialization::detail
 		array_of_fixed_size,
 		tuple,
 		adapter,
+		optional,
 		unordered,
 		priority_queue,
 	};
@@ -91,6 +93,15 @@ namespace multiform::serialization::detail
 	inline constexpr collection collection_of<std::priority_queue<E, C, L>> = collection::priority_queue;
 
 	template <typename T>
+	inline constexpr collection collection_of<std::optional<T>> = collection::optional;
+
+	template <typename T>
+	inline constexpr bool is_optional_of_optional = false;
+
+	template <typename T>
+	inline constexpr bool is_optional_of_optional<std::optional<std::optional<T>>> = true;
+
+	template <typename T>
 	concept collection_of_elements = collection_of<T> == collection::sequence || collection_of<T> == collection::set || collection_of<T> == collection::set_of_unique || collection_of<T> == collection::map || collection_of<T> == collection::map_of_unique;
 
 	template <typename T>
@@ -132,6 +143,7 @@ namespace multiform::serialization::detail
 			case collection::set:
 			case collection::set_of_unique:
 			case collection::array_of_fixed_size:
+			case collection::optional:
 				return { arguments[0] };
 			case collection::map:
 			case collection::map_of_unique:
@@ -162,6 +174,10 @@ namespace multiform::serialization::detail
 		}
 		const collection kind = collection_of_type(type);
 		if (kind == collection::none || kind == collection::unordered || kind == collection::priority_queue)
+		{
+			return type;
+		}
+		if (std::meta::extract<bool>(std::meta::substitute(^^is_optional_of_optional, { type })))
 		{
 			return type;
 		}

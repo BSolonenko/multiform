@@ -68,6 +68,10 @@ namespace multiform::serialization
 			{
 				reason = "a std::string_view does not own its text, so there is nothing to read into; use std::string";
 			}
+			else if constexpr (is_optional_of_optional<Field>)
+			{
+				reason = "an optional of an optional has two ways to be empty and the tree has one null, so one of them would be lost; use one std::optional";
+			}
 			else if constexpr (collection_of<Field> == collection::unordered)
 			{
 				reason = "the order of the elements of an unordered container is not a part of its value, so two equal containers would give two different trees; use std::set or std::map";
@@ -78,7 +82,7 @@ namespace multiform::serialization
 			}
 			else
 			{
-				reason = "serialization cannot read the type '" + std::string(std::meta::display_string_of(std::meta::dealias(^^Field))) + "' yet; it reads bool, integers, float, double, std::string, enums, classes with properties, and the ordered containers, std::pair, std::tuple, std::stack and std::queue of these";
+				reason = "serialization cannot read the type '" + std::string(std::meta::display_string_of(std::meta::dealias(^^Field))) + "' yet; it reads bool, integers, float, double, std::string, enums, classes with properties, and the ordered containers, std::pair, std::tuple, std::stack, std::queue and std::optional of these";
 			}
 			return std::define_static_string("multiform: '" + std::string(std::meta::display_string_of(member)) + "': " + reason);
 		}
@@ -292,6 +296,14 @@ namespace multiform::serialization
 			else if constexpr (collection_of<T> == collection::adapter)
 			{
 				return read_new<Group, typename T::container_type>(tree).transform([](typename T::container_type&& elements) { return T(std::move(elements)); });
+			}
+			else if constexpr (collection_of<T> == collection::optional)
+			{
+				if (tree.kind() == value_kind::null)
+				{
+					return T();
+				}
+				return read_new<Group, typename T::value_type>(tree).transform([](typename T::value_type&& content) { return T(std::move(content)); });
 			}
 			else if constexpr (collection_of_elements<T>)
 			{
