@@ -41,7 +41,7 @@ Such limits are listed under Known limitations, "Limits of the language", each w
 | Module | Header | Contents |
 |---|---|---|
 | Core | `<multiform/core.h>` | annotations, property lists with bases, names, enums, `type_info` with base types |
-| Serialization | `<multiform/serialization.h>` | a tree of values that does not depend on a format, writing the properties of an object into it and reading them back. In progress: containers and the formats are not there yet |
+| Serialization | `<multiform/serialization.h>` | a tree of values that does not depend on a format, writing the properties of an object into it and reading them back. In progress: the formats are not there yet |
 
 Namespace `multiform`. The module header `<multiform/core.h>` also declares the short alias `mf`; the individual headers do not. The header of a module is `<multiform/[module].h>`; its parts are `<multiform/[module]/[header].h>`.
 
@@ -172,7 +172,7 @@ Writing:
 - A `value` is one of: null, boolean, integer, unsigned integer, real, text, array, record. A record is a list of named values, called entries; it is what JSON calls an object. The kind follows the type that was given and is never converted: `value(1)`, `value(1u)` and `value(1.0)` are three different values, and `as_integer()` of a real is `value_error::another_kind`.
 - A record keeps its entries in the order of adding and does not take a name twice: `record::add` returns `record_error::duplicate_name`.
 - An enum is written as the name of its enumerator. A value that is not an enumerator gives `write_error::unknown_enumerator` together with the name of the property.
-- Written now: `bool`, integers up to 64 bits, `float`, `double`, `std::string`, `std::string_view`, enums and objects with properties. A field of any other type is a compile error that names the field.
+- Written now: `bool`, integers up to 64 bits, `float`, `double`, `std::string`, `std::string_view`, enums, objects with properties and the standard collections of these, described below. A field of any other type is a compile error that names the field.
 - A property whose type is a class with properties becomes a record inside the record. The group of the call is applied inside too, and an inner object in which it selects nothing is a compile error. A class without properties is not written: the library cannot know what to take from it.
 - An error carries the place as a `path`: a list of steps, each the name of an entry or the index of an element. For an error inside an object the path starts at the outer one. `to_string(path)` gives a text for a person, `antenna.state`; the list itself stays exact when a name contains a dot.
 Reading:
@@ -190,6 +190,17 @@ Reading:
 - A real property takes a real. It also takes an integer when the result is exactly the same number, up to 2 to the power 53, because a text format cannot tell `5` from `5.0`; a larger integer is `loses_precision`.
 - A `float` property takes a real only when the `float` is exactly the same number: `0.25` is read, `0.1` written as a `double` is `loses_precision`, a number beyond the range of `float` is `out_of_range`. What `to_value` wrote from a `float` is always read back.
 - A const field, a `std::string_view`, a character type and `long double` cannot be read: a compile error that names the field.
+
+Collections:
+
+- **A collection is an array**, and the tree has no kind of its own for any of them. `std::vector`, `std::deque`, `std::list`, `std::forward_list`, `std::array`, `std::set` and `std::multiset` are an array of their elements in the order of the collection. `std::pair` and `std::tuple` are an array of their parts. `std::map` and `std::multimap` are an array of pairs, each an array of the key and the value, so a key can be of any supported type. `std::stack` and `std::queue` are the array of the container inside, the oldest element first.
+- An element can be anything that a property can be: a number, a text, an enum, an object with properties, another collection.
+- A collection is read from an array and from nothing else. `std::array`, `std::pair` and `std::tuple` take exactly as many elements as they have: `read_error::another_size` otherwise.
+- **An element given twice for a `std::set`, or a key given twice for a `std::map`, is `read_error::duplicate_element`** with the index of the second one; it is not dropped.
+- An error inside a collection carries the index: `items[1].count`, and for a map `prices[0][1]`, the value of the first pair.
+- **A collection is replaced as a whole**, in `update_from_value` too: the tree does not say which old element a new one continues. So an element is always created: its required properties must be there, and an optional property without an entry takes its default and not the value of an old element.
+- `std::unordered_set`, `std::unordered_map` and `std::priority_queue` are compile errors: the order of their elements is not a part of their value, so two equal collections would give two different trees. Use `std::set`, `std::map`, `std::multiset`.
+- To be read, the type of an element needs a default constructor, and `update_from_value` needs the move assignment of the type of a property to be `noexcept`, which it is for the standard collections with the standard allocator and comparison. Both are checked at compile time.
 
 The tree:
 

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <multiform/core.h>
+#include <multiform/serialization/collections.h>
 #include <multiform/serialization/path.h>
 #include <multiform/serialization/read.h>
 #include <multiform/serialization/value.h>

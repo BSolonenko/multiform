@@ -3,7 +3,7 @@
 
 struct record
 {
-	[[=mf::save]] std::vector<int> numbers;
+	[[=mf::save]] std::vector<char> letters;
 };
 
 const mf::serialization::value tree;

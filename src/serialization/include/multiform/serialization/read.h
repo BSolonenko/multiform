@@ -5,20 +5,25 @@
 #include <multiform/core/enums.h>
 #include <multiform/core/naming.h>
 #include <multiform/core/properties.h>
+#include <multiform/serialization/collections.h>
 #include <multiform/serialization/path.h>
 #include <multiform/serialization/value.h>
 
 #include <cmath>
 #include <concepts>
+#include <cstddef>
 #include <cstdint>
 #include <expected>
+#include <iterator>
 #include <limits>
 #include <meta>
 #include <span>
 #include <string>
 #include <string_view>
 #include <type_traits>
+#include <tuple>
 #include <utility>
+#include <vector>
 
 namespace multiform::serialization
 {
@@ -30,6 +35,8 @@ namespace multiform::serialization
 		out_of_range,
 		loses_precision,
 		unknown_enumerator,
+		another_size,
+		duplicate_element,
 	};
 
 	struct read_failure
@@ -61,9 +68,17 @@ namespace multiform::serialization
 			{
 				reason = "a std::string_view does not own its text, so there is nothing to read into; use std::string";
 			}
+			else if constexpr (collection_of<Field> == collection::unordered)
+			{
+				reason = "the order of the elements of an unordered container is not a part of its value, so two equal containers would give two different trees; use std::set or std::map";
+			}
+			else if constexpr (collection_of<Field> == collection::priority_queue)
+			{
+				reason = "a std::priority_queue keeps its elements in an order that depends on how they were added, so two equal queues would give two different trees; keep the elements in a std::multiset or a std::vector";
+			}
 			else
 			{
-				reason = "serialization cannot read the type '" + std::string(std::meta::display_string_of(std::meta::dealias(^^Field))) + "' yet; it reads bool, integers, float, double, std::string, enums and classes with properties";
+				reason = "serialization cannot read the type '" + std::string(std::meta::display_string_of(std::meta::dealias(^^Field))) + "' yet; it reads bool, integers, float, double, std::string, enums, classes with properties, and the ordered containers, std::pair, std::tuple, std::stack and std::queue of these";
 			}
 			return std::define_static_string("multiform: '" + std::string(std::meta::display_string_of(member)) + "': " + reason);
 		}
@@ -71,6 +86,16 @@ namespace multiform::serialization
 		consteval std::string_view constant_message(std::meta::info member)
 		{
 			return std::define_static_string("multiform: '" + std::string(std::meta::display_string_of(member)) + "': a const field cannot be read into; remove const, or read a group that this property is not in");
+		}
+
+		consteval std::string_view constant_part_message(std::meta::info member, std::meta::info part)
+		{
+			return std::define_static_string("multiform: '" + std::string(std::meta::display_string_of(member)) + "': the type of the property holds '" + std::string(std::meta::display_string_of(part)) + "', which cannot be read into; remove the qualifier");
+		}
+
+		consteval std::string_view throwing_move_message(std::meta::info member)
+		{
+			return std::define_static_string("multiform: '" + std::string(std::meta::display_string_of(member)) + "': update_from_value moves the property into the object after everything is read, and this step must not fail, so the move assignment of the type of the property must be noexcept");
 		}
 
 		consteval std::string_view nothing_to_read_message(std::meta::info type)
@@ -222,10 +247,135 @@ namespace multiform::serialization
 			return false;
 		}
 
-		inline std::unexpected<read_failure> inside(std::string_view name, read_failure&& failure)
+		inline std::unexpected<read_failure> inside(path_step step, read_failure&& failure)
 		{
-			failure.where.insert(failure.where.begin(), std::string(name));
+			failure.where.insert(failure.where.begin(), std::move(step));
 			return std::unexpected(std::move(failure));
+		}
+
+		template <typename T>
+		inline constexpr bool is_read_alone = read_from_one_value<T> || read_from_record<T>;
+
+		template <bool creating, property_group Group, typename T>
+			requires std::is_class_v<T> && without_qualifiers<T>
+		std::expected<void, read_failure> read_into(T& target, const value& tree);
+
+		template <property_group Group, without_qualifiers T>
+		std::expected<T, read_failure> read_new(const value& tree);
+
+		template <property_group Group, typename T, std::size_t... Index>
+		std::expected<void, read_failure> read_tuple(T& target, std::span<const value> elements, std::index_sequence<Index...>)
+		{
+			std::expected<void, read_failure> done;
+			const auto take = [&]<std::size_t Position>()
+			{
+				auto element = read_new<Group, std::tuple_element_t<Position, T>>(elements[Position]);
+				if (!element)
+				{
+					done = inside(Position, std::move(element.error()));
+					return false;
+				}
+				std::get<Position>(target) = std::move(*element);
+				return true;
+			};
+			static_cast<void>((take.template operator()<Index>() && ...));
+			return done;
+		}
+
+		template <property_group Group, without_qualifiers T>
+		std::expected<T, read_failure> read_new(const value& tree)
+		{
+			if constexpr (read_from_one_value<T>)
+			{
+				return one_value_from<T>(tree).transform_error([](read_error reason) { return read_failure{ reason, {} }; });
+			}
+			else if constexpr (collection_of<T> == collection::adapter)
+			{
+				return read_new<Group, typename T::container_type>(tree).transform([](typename T::container_type&& elements) { return T(std::move(elements)); });
+			}
+			else if constexpr (collection_of_elements<T>)
+			{
+				using element_type = typename element_read_into<T>::type;
+				const auto elements = tree.as_array();
+				if (!elements)
+				{
+					return std::unexpected(read_failure{ read_error::another_kind, {} });
+				}
+				std::vector<element_type> read;
+				read.reserve(elements->size());
+				for (std::size_t position = 0; position < elements->size(); ++position)
+				{
+					auto element = read_new<Group, element_type>((*elements)[position]);
+					if (!element)
+					{
+						return inside(position, std::move(element.error()));
+					}
+					read.push_back(std::move(*element));
+				}
+				if constexpr (std::same_as<T, std::vector<element_type>>)
+				{
+					return read;
+				}
+				else if constexpr (collection_of_unique_elements<T>)
+				{
+					std::expected<T, read_failure> result(std::in_place);
+					for (std::size_t position = 0; position < read.size(); ++position)
+					{
+						if (!result->insert(std::move(read[position])).second)
+						{
+							return std::unexpected(read_failure{ read_error::duplicate_element, { position } });
+						}
+					}
+					return result;
+				}
+				else
+				{
+					return T(std::make_move_iterator(read.begin()), std::make_move_iterator(read.end()));
+				}
+			}
+			else if constexpr (!std::default_initializable<T>)
+			{
+				static_assert(false, requirement_message(^^T, "serialization creates the object before it reads into it, so the type needs a default constructor"));
+			}
+			else if constexpr (read_from_record<T>)
+			{
+				std::expected<T, read_failure> result(std::in_place);
+				if (auto done = read_into<true, Group>(*result, tree); !done)
+				{
+					return std::unexpected(std::move(done.error()));
+				}
+				return result;
+			}
+			else
+			{
+				const auto elements = tree.as_array();
+				if (!elements)
+				{
+					return std::unexpected(read_failure{ read_error::another_kind, {} });
+				}
+				if (elements->size() != std::tuple_size_v<T>)
+				{
+					return std::unexpected(read_failure{ read_error::another_size, {} });
+				}
+				std::expected<T, read_failure> result(std::in_place);
+				if constexpr (collection_of<T> == collection::array_of_fixed_size)
+				{
+					for (std::size_t position = 0; position < elements->size(); ++position)
+					{
+						auto element = read_new<Group, typename T::value_type>((*elements)[position]);
+						if (!element)
+						{
+							return inside(position, std::move(element.error()));
+						}
+						(*result)[position] = std::move(*element);
+					}
+				}
+				else if (auto done = read_tuple<Group>(*result, *elements, std::make_index_sequence<std::tuple_size_v<T>>{}); !done)
+				{
+					return std::unexpected(std::move(done.error()));
+				}
+				return result;
+			}
 		}
 
 		template <bool creating, property_group Group, typename T>
@@ -262,9 +412,16 @@ namespace multiform::serialization
 				{
 					static_assert(false, constant_message(member));
 				}
-				else if constexpr (!read_from_one_value<field> && !read_from_record<field>)
+				else if constexpr (constexpr std::meta::info unreadable = first_unsupported(^^field, ^^is_read_alone, true); unreadable != std::meta::info{})
 				{
-					static_assert(false, unreadable_message<field>(member));
+					if constexpr (std::meta::is_const_type(unreadable) || std::meta::is_volatile_type(unreadable))
+					{
+						static_assert(false, constant_part_message(member, unreadable));
+					}
+					else
+					{
+						static_assert(false, unreadable_message<typename [: unreadable :]>(member));
+					}
 				}
 				else if (const value* given = find_entry(*entries, name); given == nullptr)
 				{
@@ -277,15 +434,15 @@ namespace multiform::serialization
 				{
 					if (auto read = read_into<creating, Group>(target.[:member:], *given); !read)
 					{
-						return inside(name, std::move(read.error()));
+						return inside(std::string(name), std::move(read.error()));
 					}
 				}
 				else
 				{
-					auto read = one_value_from<field>(*given);
+					auto read = read_new<Group, field>(*given);
 					if (!read)
 					{
-						return failed(read.error(), name);
+						return inside(std::string(name), std::move(read.error()));
 					}
 					target.[:member:] = std::move(*read);
 				}
@@ -312,7 +469,7 @@ namespace multiform::serialization
 					}
 					else
 					{
-						static_assert(std::is_nothrow_move_assignable_v<field>);
+						static_assert(std::is_nothrow_move_assignable_v<field>, throwing_move_message(member));
 						target.[:member:] = std::move(changed.[:member:]);
 					}
 				}
@@ -333,12 +490,7 @@ namespace multiform::serialization
 		}
 		else
 		{
-			std::expected<T, read_failure> result(std::in_place);
-			if (auto done = detail::read_into<true, Group>(*result, tree); !done)
-			{
-				return std::unexpected(std::move(done.error()));
-			}
-			return result;
+			return detail::read_new<Group, T>(tree);
 		}
 	}
 

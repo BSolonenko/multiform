@@ -5,15 +5,19 @@
 #include <multiform/core/enums.h>
 #include <multiform/core/naming.h>
 #include <multiform/core/properties.h>
+#include <multiform/serialization/collections.h>
 #include <multiform/serialization/path.h>
 #include <multiform/serialization/value.h>
 
+#include <cstddef>
 #include <expected>
 #include <meta>
 #include <string>
 #include <string_view>
 #include <type_traits>
+#include <tuple>
 #include <utility>
+#include <vector>
 
 namespace multiform::serialization
 {
@@ -38,6 +42,9 @@ namespace multiform::serialization
 		template <typename T>
 		concept written_as_record = std::is_class_v<T> && property_count<T> != 0;
 
+		template <typename T>
+		inline constexpr bool is_written_alone = written_as_it_is<T> || std::is_enum_v<T> || written_as_record<T>;
+
 		template <without_qualifiers Field>
 		consteval std::string_view unsupported_message(std::meta::info member)
 		{
@@ -50,9 +57,17 @@ namespace multiform::serialization
 			{
 				reason = "a long double does not fit the real number of serialization::value without a loss; use double";
 			}
+			else if constexpr (collection_of<Field> == collection::unordered)
+			{
+				reason = "the order of the elements of an unordered container is not a part of its value, so two equal containers would give two different trees; use std::set or std::map";
+			}
+			else if constexpr (collection_of<Field> == collection::priority_queue)
+			{
+				reason = "a std::priority_queue keeps its elements in an order that depends on how they were added, so two equal queues would give two different trees; keep the elements in a std::multiset or a std::vector";
+			}
 			else
 			{
-				reason = "serialization cannot write the type '" + std::string(std::meta::display_string_of(std::meta::dealias(^^Field))) + "' yet; it writes bool, integers, float, double, std::string, std::string_view, enums and classes with properties";
+				reason = "serialization cannot write the type '" + std::string(std::meta::display_string_of(std::meta::dealias(^^Field))) + "' yet; it writes bool, integers, float, double, std::string, std::string_view, enums, classes with properties, and the ordered containers, std::pair, std::tuple, std::stack and std::queue of these";
 			}
 			return std::define_static_string("multiform: '" + std::string(std::meta::display_string_of(member)) + "': " + reason);
 		}
@@ -61,49 +76,122 @@ namespace multiform::serialization
 		{
 			return std::define_static_string("multiform: '" + std::string(std::meta::display_string_of(type)) + "': no property is selected, so nothing would be written; serialization writes the properties of the group mf::save unless another group is named, as in to_value<mf::config_t>(object)");
 		}
+
+		inline std::unexpected<write_failure> inside(path_step step, write_failure&& failure)
+		{
+			failure.where.insert(failure.where.begin(), std::move(step));
+			return std::unexpected(std::move(failure));
+		}
+
+		template <property_group Group, typename T>
+		std::expected<value, write_failure> written(const T& source);
+
+		template <property_group Group, typename T>
+		std::expected<value, write_failure> written_record(const T& source)
+		{
+			using Filter = only_t<Group>;
+			if constexpr (properties_of<T, Filter>().empty())
+			{
+				static_assert(false, nothing_selected_message(^^T));
+			}
+
+			record result;
+			template for (constexpr auto member : properties_of<T, Filter>())
+			{
+				using field = std::remove_cv_t<typename [: std::meta::type_of(member) :]>;
+				constexpr std::meta::info unsupported = first_unsupported(^^field, ^^is_written_alone, false);
+				if constexpr (unsupported != std::meta::info{})
+				{
+					static_assert(false, unsupported_message<typename [: unsupported :]>(member));
+				}
+				else
+				{
+					auto content = written<Group>(source.[:member:]);
+					if (!content)
+					{
+						return inside(std::string(property_name_of(member)), std::move(content.error()));
+					}
+					record_access::append(result, property_name_of(member), std::move(*content));
+				}
+			}
+			return value(std::move(result));
+		}
+
+		template <property_group Group, typename T, std::size_t... Index>
+		std::expected<value, write_failure> written_tuple(const T& source, std::index_sequence<Index...>)
+		{
+			value::array elements;
+			elements.reserve(sizeof...(Index));
+			std::expected<void, write_failure> done;
+			const auto add = [&](std::size_t position, const auto& element)
+			{
+				auto content = written<Group>(element);
+				if (!content)
+				{
+					done = inside(position, std::move(content.error()));
+					return false;
+				}
+				elements.push_back(std::move(*content));
+				return true;
+			};
+			static_cast<void>((add(Index, std::get<Index>(source)) && ...));
+			if (!done)
+			{
+				return std::unexpected(std::move(done.error()));
+			}
+			return value(std::move(elements));
+		}
+
+		template <property_group Group, typename T>
+		std::expected<value, write_failure> written(const T& source)
+		{
+			if constexpr (written_as_it_is<T>)
+			{
+				return value(source);
+			}
+			else if constexpr (std::is_enum_v<T>)
+			{
+				const auto name = enums::to_string(source);
+				if (!name)
+				{
+					return std::unexpected(write_failure{ write_error::unknown_enumerator, {} });
+				}
+				return value(*name);
+			}
+			else if constexpr (written_as_record<T>)
+			{
+				return written_record<Group>(source);
+			}
+			else if constexpr (collection_of<T> == collection::adapter)
+			{
+				return written<Group>(container_inside<T>::of(source));
+			}
+			else if constexpr (collection_of<T> == collection::tuple)
+			{
+				return written_tuple<Group>(source, std::make_index_sequence<std::tuple_size_v<T>>{});
+			}
+			else
+			{
+				value::array elements;
+				std::size_t position = 0;
+				for (const auto& element : source)
+				{
+					auto content = written<Group>(element);
+					if (!content)
+					{
+						return inside(position, std::move(content.error()));
+					}
+					elements.push_back(std::move(*content));
+					++position;
+				}
+				return value(std::move(elements));
+			}
+		}
 	}
 
 	template <detail::property_group Group = save_t, typename T>
 	[[nodiscard]] std::expected<value, write_failure> to_value(const T& source)
 	{
-		using Filter = only_t<Group>;
-		if constexpr (properties_of<T, Filter>().empty())
-		{
-			static_assert(false, detail::nothing_selected_message(^^T));
-		}
-
-		record result;
-		template for (constexpr auto member : properties_of<T, Filter>())
-		{
-			using field = std::remove_cv_t<typename [: std::meta::type_of(member) :]>;
-			if constexpr (detail::written_as_it_is<field>)
-			{
-				detail::record_access::append(result, property_name_of(member), value(source.[:member:]));
-			}
-			else if constexpr (std::is_enum_v<field>)
-			{
-				const auto name = enums::to_string(source.[:member:]);
-				if (!name)
-				{
-					return std::unexpected(write_failure{ write_error::unknown_enumerator, path{ std::string(property_name_of(member)) } });
-				}
-				detail::record_access::append(result, property_name_of(member), value(*name));
-			}
-			else if constexpr (detail::written_as_record<field>)
-			{
-				auto inner = to_value<Group>(source.[:member:]);
-				if (!inner)
-				{
-					inner.error().where.insert(inner.error().where.begin(), std::string(property_name_of(member)));
-					return std::unexpected(std::move(inner.error()));
-				}
-				detail::record_access::append(result, property_name_of(member), std::move(*inner));
-			}
-			else
-			{
-				static_assert(false, detail::unsupported_message<field>(member));
-			}
-		}
-		return value(std::move(result));
+		return detail::written_record<Group>(source);
 	}
 }
