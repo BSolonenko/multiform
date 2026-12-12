@@ -2,13 +2,16 @@
 #include <multiform/serialization.h>
 
 #include <cstddef>
+#include <charconv>
 #include <cstdint>
+#include <expected>
 #include <format>
 #include <initializer_list>
 #include <iostream>
 #include <span>
 #include <string>
 #include <string_view>
+#include <system_error>
 #include <utility>
 
 namespace sr = mf::serialization;
@@ -56,6 +59,56 @@ namespace mission
 		[[=mf::save, =command]] vector pointing{ 0.12, -0.98, 0.15 };
 	};
 
+	struct contact_format;
+
+	struct [[=sr::written_as<contact_format>]] contact
+	{
+		std::uint32_t day = 0;
+		std::uint8_t hour = 0;
+		std::uint8_t minute = 0;
+	};
+
+	struct contact_format
+	{
+		static std::expected<sr::value, sr::write_failure> write(const contact& source)
+		{
+			return sr::value(std::format("day {} {:02}:{:02}", source.day, source.hour, source.minute));
+		}
+
+		static std::expected<contact, sr::read_failure> read(const sr::value& tree)
+		{
+			const auto text = tree.as_text();
+			if (!text)
+			{
+				return std::unexpected(sr::read_failure{ sr::read_error::another_kind, {} });
+			}
+			const auto number = [](std::string_view digits, unsigned largest) -> std::expected<unsigned, sr::read_failure>
+			{
+				unsigned result = 0;
+				const auto [end, error] = std::from_chars(digits.data(), digits.data() + digits.size(), result);
+				if (digits.empty() || error != std::errc{} || end != digits.data() + digits.size() || result > largest)
+				{
+					return std::unexpected(sr::read_failure{ sr::read_error::rejected, {} });
+				}
+				return result;
+			};
+			const std::size_t space = text->rfind(' ');
+			const std::size_t colon = text->rfind(':');
+			if (!text->starts_with("day ") || space == std::string_view::npos || space < 4 || colon == std::string_view::npos || colon < space)
+			{
+				return std::unexpected(sr::read_failure{ sr::read_error::rejected, {} });
+			}
+			const auto day = number(text->substr(4, space - 4), 100000);
+			const auto hour = number(text->substr(space + 1, colon - space - 1), 23);
+			const auto minute = number(text->substr(colon + 1), 59);
+			if (!day || !hour || !minute)
+			{
+				return std::unexpected(sr::read_failure{ sr::read_error::rejected, {} });
+			}
+			return contact{ *day, static_cast<std::uint8_t>(*hour), static_cast<std::uint8_t>(*minute) };
+		}
+	};
+
 	struct probe
 	{
 		[[=mf::save]] std::string name = "Kobzar-1";
@@ -65,6 +118,7 @@ namespace mission
 		[[=mf::save, =telemetry]] vector position{ 512.4e6, -361.9e6, 12.7e6 };
 		[[=mf::save, =telemetry, =command, =mf::rename("power")]] power power_system;
 		[[=mf::save, =telemetry, =command, =mf::rename("antenna")]] antenna main_antenna;
+		[[=mf::save, =telemetry, =command]] contact next_contact{ 815, 7, 30 };
 		std::uint64_t packets_sent = 0;
 	};
 }
@@ -73,7 +127,7 @@ namespace tools
 {
 	std::string json(const sr::value& tree);
 
-	std::string quoted(std::string_view text)
+	std::string in_quotes(std::string_view text)
 	{
 		std::string result = "\"";
 		for (const char symbol : text)
@@ -106,7 +160,7 @@ namespace tools
 		switch (tree.kind())
 		{
 			case sr::value_kind::text:
-				return quoted(*tree.as_text());
+				return in_quotes(*tree.as_text());
 			case sr::value_kind::array:
 			{
 				std::string result;
@@ -121,7 +175,7 @@ namespace tools
 				std::string result;
 				for (const sr::entry& entry : *tree.as_record())
 				{
-					result += (result.empty() ? "" : ", ") + quoted(entry.name) + ": " + json(entry.content);
+					result += (result.empty() ? "" : ", ") + in_quotes(entry.name) + ": " + json(entry.content);
 				}
 				return "{" + result + "}";
 			}
@@ -136,7 +190,7 @@ namespace tools
 		std::cout << "{\n";
 		for (std::size_t index = 0; index < entries.size(); ++index)
 		{
-			std::cout << indent << "  " << quoted(entries[index].name) << ": ";
+			std::cout << indent << "  " << in_quotes(entries[index].name) << ": ";
 			if (entries[index].content.kind() == sr::value_kind::record)
 			{
 				print_json(entries[index].content, indent + "  ");
@@ -314,6 +368,11 @@ int main()
 	std::cout << "\n11. Commands damaged on the way: a misspelled mode, a number instead of a flag\n";
 	tools::send(kobzar, tools::record_of({ { "current_mode", "sience" } }));
 	tools::send(kobzar, tools::record_of({ { "antenna", tools::record_of({ { "state", "stowed" } }) }, { "power", tools::record_of({ { "heater_on", 1 } }) } }));
+
+	std::cout << "\n12. The time of the next contact is a type with a format of its own: one text, checked by the type\n";
+	tools::send(kobzar, tools::record_of({ { "next_contact", "day 860 21:05" } }));
+	tools::send(kobzar, tools::record_of({ { "next_contact", "day 860 25:00" } }));
+	tools::send(kobzar, tools::record_of({ { "next_contact", tools::record_of({ { "day", 860 } }) } }));
 }
 
 // The program prints:
@@ -342,7 +401,8 @@ int main()
 //         "y": -0.98,
 //         "z": 0.15
 //       }
-//     }
+//     },
+//     "next_contact": "day 815 07:30"
 //   }
 //
 // 2. The same tree, a line for every value with its path and its kind
@@ -361,11 +421,12 @@ int main()
 //   antenna.pointing.x        = 0.12            real
 //   antenna.pointing.y        = -0.98           real
 //   antenna.pointing.z        = 0.15            real
+//   next_contact              = day 815 07:30   text
 //
 // 3. The packet for Earth: the group 'telemetry', also inside the objects
-//   {"mission_day": 812, "current_mode": "cruise", "position": {"x": 512400000, "y": -361900000, "z": 12700000}, "power": {"battery": 87.5}, "antenna": {"state": "tracking Earth", "signal": -91.5}}
-//   as JSON: snapshot 323 bytes, packet 193 bytes
-//   packed:  snapshot 119 bytes, packet 70 bytes
+//   {"mission_day": 812, "current_mode": "cruise", "position": {"x": 512400000, "y": -361900000, "z": 12700000}, "power": {"battery": 87.5}, "antenna": {"state": "tracking Earth", "signal": -91.5}, "next_contact": "day 815 07:30"}
+//   as JSON: snapshot 356 bytes, packet 226 bytes
+//   packed:  snapshot 133 bytes, packet 84 bytes
 //
 // 4. Forty days later: what changed, found by comparing two trees
 //   mission_day               812 -> 852
@@ -382,7 +443,7 @@ int main()
 //   not written: 'antenna.state' holds a value that is not an enumerator
 //
 // 6. The probe goes to the safe mode, and the packet is written again
-//   {"mission_day": 852, "current_mode": "safe", "position": {"x": 1100000, "y": -4e+05, "z": 2e+05}, "power": {"battery": 79.25}, "antenna": {"state": "stowed", "signal": -97}}
+//   {"mission_day": 852, "current_mode": "safe", "position": {"x": 1100000, "y": -4e+05, "z": 2e+05}, "power": {"battery": 79.25}, "antenna": {"state": "stowed", "signal": -97}, "next_contact": "day 815 07:30"}
 //
 // 7. After a restart the probe is created again from the tree it saved
 //   restored 'Kobzar-1', day 852; written again it gives the same tree
@@ -409,3 +470,12 @@ int main()
 //   refused: unknown_enumerator at 'current_mode'; the probe is not changed
 //   {"antenna": {"state": "stowed"}, "power": {"heater_on": 1}}
 //   refused: another_kind at 'power.heater_on'; the probe is not changed
+//
+// 12. The time of the next contact is a type with a format of its own: one text, checked by the type
+//   {"next_contact": "day 860 21:05"}
+//   accepted:
+//     next_contact            day 815 07:30 -> day 860 21:05
+//   {"next_contact": "day 860 25:00"}
+//   refused: rejected at 'next_contact'; the probe is not changed
+//   {"next_contact": {"day": 860}}
+//   refused: another_kind at 'next_contact'; the probe is not changed

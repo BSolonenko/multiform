@@ -203,6 +203,38 @@ Collections:
 - `std::unordered_set`, `std::unordered_map` and `std::priority_queue` are compile errors: the order of their elements is not a part of their value, so two equal collections would give two different trees. Use `std::set`, `std::map`, `std::multiset`.
 - To be read, the type of an element needs a default constructor, and `update_from_value` needs the move assignment of the type of a property to be `noexcept`, which it is for the standard collections with the standard allocator and comparison. Both are checked at compile time.
 
+A type with a format of its own:
+
+```cpp
+struct user_id_format;
+
+struct [[=mf::serialization::written_as<user_id_format>]] user_id
+{
+	std::uint64_t number = 0;
+};
+
+struct user_id_format
+{
+	static std::expected<mf::serialization::value, mf::serialization::write_failure> write(const user_id& id)
+	{
+		return mf::serialization::to_value(id.number);
+	}
+
+	static std::expected<user_id, mf::serialization::read_failure> read(const mf::serialization::value& tree)
+	{
+		return mf::serialization::from_value<std::uint64_t>(tree).transform([](std::uint64_t number) { return user_id{ number }; });
+	}
+};
+```
+
+- **A class or an enum names its format with the annotation `mf::serialization::written_as<Format>`.** The format writes the object into a `value` and reads it back; from then on the type can be a property, an element of a collection, the content of a `std::optional`, or the argument of `to_value` and `from_value` itself.
+- A type that cannot be annotated, one of another library, gets its format as a specialization: `template <> struct mf::serialization::format_of<glm::vec3> { ... };` with the same two functions. The specialization must be seen before the type is first written or read; the compiler reports the other order.
+- The two functions have exactly the results of `to_value` and `from_value`, so a format can call them for its parts and return what they return. Both take any supported value and not only an object: `to_value(5)`, `from_value<std::vector<int>>(tree)`.
+- **A format can refuse**: `read_error::rejected` and `write_error::rejected` are for a value that the type does not accept. The path in the failure of a format is relative to its value, and the library puts the place of the value in front.
+- A type with a format is one value: it is replaced as a whole in `update_from_value`, its properties, if it has any, are not asked, and the group of the call is not passed to it. It needs no default constructor. `update_from_value` of such a type itself is a compile error.
+- A type that names two formats, or names one and has a specialization too, is a compile error; so is a format without the function that is needed, or with another result.
+- Formats that come with the library: `std::chrono::duration` is the number of its own units, an integer or a real as its representation is; `std::filesystem::path` is a text in UTF-8 with `/` between the parts, and a text that is not UTF-8 is `rejected`; `std::complex` is an array of two reals; `std::bitset` is a text of `0` and `1` of exactly its size. `std::chrono::time_point` has no format yet: a clock and its epoch are not a part of the value.
+
 The tree:
 
 - `as_text()`, `as_array()`, `as_record()` and `record::entries()` return views into the value, so calling them on a temporary value is a compile error: the view would outlive it.

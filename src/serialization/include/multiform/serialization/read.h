@@ -6,6 +6,7 @@
 #include <multiform/core/naming.h>
 #include <multiform/core/properties.h>
 #include <multiform/serialization/collections.h>
+#include <multiform/serialization/format.h>
 #include <multiform/serialization/path.h>
 #include <multiform/serialization/value.h>
 
@@ -37,6 +38,7 @@ namespace multiform::serialization
 		unknown_enumerator,
 		another_size,
 		duplicate_element,
+		rejected,
 	};
 
 	struct read_failure
@@ -95,6 +97,11 @@ namespace multiform::serialization
 		consteval std::string_view constant_part_message(std::meta::info member, std::meta::info part)
 		{
 			return std::define_static_string("multiform: '" + std::string(std::meta::display_string_of(member)) + "': the type of the property holds '" + std::string(std::meta::display_string_of(part)) + "', which cannot be read into; remove the qualifier");
+		}
+
+		consteval std::string_view format_cannot_read_message(std::meta::info type)
+		{
+			return std::define_static_string("multiform: '" + std::string(std::meta::display_string_of(type)) + "': the format of the type cannot read it; the format needs a static function 'std::expected<T, mf::serialization::read_failure> read(const mf::serialization::value&)' with exactly this result");
 		}
 
 		consteval std::string_view throwing_move_message(std::meta::info member)
@@ -258,7 +265,13 @@ namespace multiform::serialization
 		}
 
 		template <typename T>
-		inline constexpr bool is_read_alone = read_from_one_value<T> || read_from_record<T>;
+		concept format_reads = requires(const value& tree) { { format_for<T>::read(tree) } -> std::same_as<std::expected<T, read_failure>>; };
+
+		template <typename T>
+		concept read_in_place = !has_format<T> && read_from_record<T>;
+
+		template <typename T>
+		inline constexpr bool is_read_alone = has_format<T> || read_from_one_value<T> || read_from_record<T>;
 
 		template <bool creating, property_group Group, typename T>
 			requires std::is_class_v<T> && without_qualifiers<T>
@@ -289,7 +302,18 @@ namespace multiform::serialization
 		template <property_group Group, without_qualifiers T>
 		std::expected<T, read_failure> read_new(const value& tree)
 		{
-			if constexpr (read_from_one_value<T>)
+			if constexpr (has_format<T>)
+			{
+				if constexpr (!format_reads<T>)
+				{
+					static_assert(false, format_cannot_read_message(^^T));
+				}
+				else
+				{
+					return format_for<T>::read(tree);
+				}
+			}
+			else if constexpr (read_from_one_value<T>)
 			{
 				return one_value_from<T>(tree).transform_error([](read_error reason) { return read_failure{ reason, {} }; });
 			}
@@ -442,7 +466,7 @@ namespace multiform::serialization
 						return failed(read_error::missing_entry, name);
 					}
 				}
-				else if constexpr (read_from_record<field>)
+				else if constexpr (read_in_place<field>)
 				{
 					if (auto read = read_into<creating, Group>(target.[:member:], *given); !read)
 					{
@@ -475,7 +499,7 @@ namespace multiform::serialization
 				using field = std::remove_cv_t<typename [: std::meta::type_of(member) :]>;
 				if (const value* given = find_entry(*entries, property_name_of(member)); given != nullptr)
 				{
-					if constexpr (read_from_record<field>)
+					if constexpr (read_in_place<field>)
 					{
 						move_named_properties<Group>(target.[:member:], changed.[:member:], *given);
 					}
@@ -492,9 +516,24 @@ namespace multiform::serialization
 	template <typename T, detail::property_group Group = save_t>
 	[[nodiscard]] std::expected<T, read_failure> from_value(const value& tree)
 	{
-		if constexpr (!std::is_class_v<T> || std::is_const_v<T> || std::is_volatile_v<T>)
+		if constexpr (std::is_const_v<T> || std::is_volatile_v<T>)
 		{
-			static_assert(false, detail::requirement_message(^^T, "from_value creates an object of a class, written without const or volatile"));
+			static_assert(false, detail::requirement_message(^^T, "from_value creates a new value, so the type is written without const or volatile"));
+		}
+		else if constexpr (!std::is_class_v<T> || detail::has_format<T> || detail::read_from_one_value<T> || detail::collection_of<T> != detail::collection::none)
+		{
+			if constexpr (constexpr std::meta::info unreadable = detail::first_unsupported(^^T, ^^detail::is_read_alone, true); unreadable == std::meta::info{})
+			{
+				return detail::read_new<Group, T>(tree);
+			}
+			else if constexpr (std::meta::is_const_type(unreadable) || std::meta::is_volatile_type(unreadable))
+			{
+				static_assert(false, detail::constant_part_message(^^T, unreadable));
+			}
+			else
+			{
+				static_assert(false, detail::unreadable_message<typename [: unreadable :]>(^^T));
+			}
 		}
 		else if constexpr (!std::default_initializable<T>)
 		{
@@ -512,6 +551,10 @@ namespace multiform::serialization
 		if constexpr (!std::is_class_v<T> || std::is_const_v<T> || std::is_volatile_v<T>)
 		{
 			static_assert(false, detail::requirement_message(^^T, "update_from_value changes an object of a class, and a constant object cannot be changed"));
+		}
+		else if constexpr (detail::has_format<T>)
+		{
+			static_assert(false, detail::requirement_message(^^T, "the type is written by its format as one value, so it cannot be changed in part; create it with from_value"));
 		}
 		else if constexpr (!std::copy_constructible<T>)
 		{

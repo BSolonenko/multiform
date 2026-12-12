@@ -5,6 +5,7 @@ multiform_add_library(serialization
 		tests/test_write.cpp
 		tests/test_read.cpp
 		tests/test_collections.cpp
+		tests/test_formats.cpp
 	DEMO demo/demo_serialization.cpp
 )
 
@@ -22,7 +23,6 @@ if(MULTIFORM_BUILD_TESTS)
 		write/enum_with_equal_values "has the same value as the enumerator 'success', so enums::to_string cannot tell which name to return"
 		write/nothing_selected "'record': no property is selected, so nothing would be written"
 		write/type_without_properties "'record': no property is selected, so nothing would be written"
-		write/not_a_class "'int': only a class has properties"
 		read/constant_field "'record::id': a const field cannot be read into"
 		read/string_view_field "'record::name': a std::string_view does not own its text, so there is nothing to read into"
 		read/character_field "'record::letter': a character is either a text or a small number, and serialization does not guess"
@@ -32,8 +32,7 @@ if(MULTIFORM_BUILD_TESTS)
 		read/nothing_selected_inside "'point': no property is selected, so nothing would be read"
 		read/constant_field_inside "'point::x': a const field cannot be read into"
 		read/nothing_selected "'record': no property is selected, so nothing would be read"
-		read/not_a_class "'int': from_value creates an object of a class"
-		read/constant_type "from_value creates an object of a class, written without const or volatile"
+		read/constant_type "from_value creates a new value, so the type is written without const or volatile"
 		read/no_default_constructor "'record': from_value creates the object before it reads into it, so the type needs a default constructor"
 		read/update_of_constant_object "'const record': update_from_value changes an object of a class, and a constant object cannot be changed"
 		read/update_of_temporary "cannot bind non-const lvalue reference"
@@ -67,6 +66,19 @@ if(MULTIFORM_BUILD_TESTS)
 		read/optional_of_optional_in_collection "'record::places': an optional of an optional has two ways to be empty and the tree has one null"
 		read/optional_of_constant "'record::place': the type of the property holds 'const int', which cannot be read into"
 		read/optional_of_string_view "'record::place': a std::string_view does not own its text"
+		write/format_without_write "'id': the format of the type cannot write it"
+		write/format_with_another_result "'id': the format of the type cannot write it"
+		write/format_inside_cannot_write "'id': the format of the type cannot write it"
+		write/two_formats "'id': the type names two formats with mf::serialization::written_as"
+		write/format_named_and_specialized "'id': the type names a format with mf::serialization::written_as and has a specialization of mf::serialization::format_of too"
+		write/character_alone "'char': a character is either a text or a small number, and serialization does not guess"
+		write/duration_of_long_double "'record::time': serialization cannot write the type"
+		write/time_point_field "'record::moment': serialization cannot write the type"
+		read/format_without_read "'id': the format of the type cannot read it"
+		read/format_with_another_result "'id': the format of the type cannot read it"
+		read/update_of_type_with_format "'id': the type is written by its format as one value, so it cannot be changed in part"
+		read/pointer_alone "'int*': serialization cannot read the type 'int*' yet"
+		read/string_view_alone "'std::vector<std::basic_string_view<char> >': a std::string_view does not own its text"
 		value/from_character "a character is either a text or a small number, and serialization does not guess"
 		value/from_long_double "a long double does not fit the real number of serialization::value without a loss"
 		value/text_of_temporary "this would be a view into a temporary value, which is gone at the end of the expression"

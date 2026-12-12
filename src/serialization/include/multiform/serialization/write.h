@@ -6,6 +6,7 @@
 #include <multiform/core/naming.h>
 #include <multiform/core/properties.h>
 #include <multiform/serialization/collections.h>
+#include <multiform/serialization/format.h>
 #include <multiform/serialization/path.h>
 #include <multiform/serialization/value.h>
 
@@ -24,6 +25,7 @@ namespace multiform::serialization
 	enum class write_error
 	{
 		unknown_enumerator,
+		rejected,
 	};
 
 	struct write_failure
@@ -43,7 +45,10 @@ namespace multiform::serialization
 		concept written_as_record = std::is_class_v<T> && property_count<T> != 0;
 
 		template <typename T>
-		inline constexpr bool is_written_alone = written_as_it_is<T> || std::is_enum_v<T> || written_as_record<T>;
+		concept format_writes = requires(const T& source) { { format_for<T>::write(source) } -> std::same_as<std::expected<value, write_failure>>; };
+
+		template <typename T>
+		inline constexpr bool is_written_alone = has_format<T> || written_as_it_is<T> || std::is_enum_v<T> || written_as_record<T>;
 
 		template <without_qualifiers Field>
 		consteval std::string_view unsupported_message(std::meta::info member)
@@ -74,6 +79,11 @@ namespace multiform::serialization
 				reason = "serialization cannot write the type '" + std::string(std::meta::display_string_of(std::meta::dealias(^^Field))) + "' yet; it writes bool, integers, float, double, std::string, std::string_view, enums, classes with properties, and the ordered containers, std::pair, std::tuple, std::stack, std::queue and std::optional of these";
 			}
 			return std::define_static_string("multiform: '" + std::string(std::meta::display_string_of(member)) + "': " + reason);
+		}
+
+		consteval std::string_view format_cannot_write_message(std::meta::info type)
+		{
+			return std::define_static_string("multiform: '" + std::string(std::meta::display_string_of(type)) + "': the format of the type cannot write it; the format needs a static function 'std::expected<mf::serialization::value, mf::serialization::write_failure> write(const T&)' with exactly this result");
 		}
 
 		consteval std::string_view nothing_selected_message(std::meta::info type)
@@ -149,7 +159,18 @@ namespace multiform::serialization
 		template <property_group Group, typename T>
 		std::expected<value, write_failure> written(const T& source)
 		{
-			if constexpr (written_as_it_is<T>)
+			if constexpr (has_format<T>)
+			{
+				if constexpr (!format_writes<T>)
+				{
+					static_assert(false, format_cannot_write_message(^^T));
+				}
+				else
+				{
+					return format_for<T>::write(source);
+				}
+			}
+			else if constexpr (written_as_it_is<T>)
 			{
 				return value(source);
 			}
@@ -204,6 +225,17 @@ namespace multiform::serialization
 	template <detail::property_group Group = save_t, typename T>
 	[[nodiscard]] std::expected<value, write_failure> to_value(const T& source)
 	{
-		return detail::written_record<Group>(source);
+		if constexpr (std::is_class_v<T> && !detail::is_written_alone<T> && detail::collection_of<T> == detail::collection::none)
+		{
+			return detail::written_record<Group>(source);
+		}
+		else if constexpr (constexpr std::meta::info unsupported = detail::first_unsupported(^^T, ^^detail::is_written_alone, false); unsupported != std::meta::info{})
+		{
+			static_assert(false, detail::unsupported_message<typename [: unsupported :]>(^^T));
+		}
+		else
+		{
+			return detail::written<Group>(source);
+		}
 	}
 }
