@@ -1,5 +1,3 @@
-// A small warehouse. Every function in the namespace "tools" is written once
-// and works with any type that marks its fields as properties.
 
 #include <multiform/core.h>
 
@@ -30,18 +28,15 @@ namespace warehouse
 		yard,
 	};
 
-	// A group of our own: what is printed on the label of a shelf.
 	struct label_t : mf::property_t {};
 	inline constexpr label_t label;
 
-	// An annotation of our own: the allowed range of a number.
 	struct limits
 	{
 		double min;
 		double max;
 	};
 
-	// A filter of our own: the properties that are numbers.
 	struct numeric : mf::property_filter
 	{
 		static consteval bool accepts(std::meta::info member)
@@ -59,7 +54,7 @@ namespace warehouse
 		[[=mf::save]] zone stored_in = zone::shelf;
 		[[=mf::save, =mf::rename("price"), =limits{ 0.01, 100000 }]] double unit_price = 1;
 		[[=mf::config, =limits{ 0, 10000 }]] double reorder_level = 0;
-		double reserved = 0;   // not a property: the tools below never see it
+		double reserved = 0;
 	};
 
 	struct [[=mf::type_name("warehouse.food")]] perishable : item
@@ -90,7 +85,6 @@ namespace tools
 		}
 	}
 
-	// Parses a text into a value of any property type; an empty result means success.
 	template <typename T>
 	std::string parse(std::string_view text, T& value)
 	{
@@ -157,7 +151,6 @@ namespace tools
 		}
 	}
 
-	// Checks every number against the limits written next to its field.
 	template <typename T>
 	std::vector<std::string> problems_of(const T& object)
 	{
@@ -177,7 +170,6 @@ namespace tools
 		return problems;
 	}
 
-	// "set <property> <value>": finds the property by its name and parses the text into it.
 	template <typename T>
 	void set(T& object, std::string_view property, std::string_view text)
 	{
@@ -193,7 +185,6 @@ namespace tools
 		std::cout << "  set " << std::left << std::setw(20) << property << std::setw(8) << text << "-> " << result << '\n';
 	}
 
-	// Stocktaking: what differs between the record and what was counted.
 	template <typename T>
 	void print_differences(const T& recorded, const T& counted)
 	{

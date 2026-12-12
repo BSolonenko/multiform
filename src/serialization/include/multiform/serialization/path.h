@@ -10,10 +10,8 @@
 
 namespace multiform::serialization
 {
-	// One step from a value to a value inside it: the name of an entry of a record or the index of an element of an array.
 	using path_step = std::variant<std::string, std::size_t>;
 
-	// The way from the outermost value to the place of an error. An empty path is the outermost value itself.
 	using path = std::vector<path_step>;
 
 	namespace detail
@@ -24,8 +22,6 @@ namespace multiform::serialization
 		}
 	}
 
-	// A text for a person: "antenna.state", "items[2].price". A name that would make the text
-	// ambiguous is written in brackets and quotes: the entry "a.b" is ["a.b"].
 	[[nodiscard]] inline std::string to_string(const path& where)
 	{
 		std::string result;

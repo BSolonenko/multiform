@@ -660,6 +660,7 @@ namespace properties_shape_test
 		[[=relaxed_t{ mf::required }]] int own_relaxed_required = 0;
 		[[=quickly_saved]] int derived = 0;
 		[[=mf::save, =mf::config]] int disagreeing = 0;
+		[[=mf::save, =mf::required_save]] int twice_in_one_group = 0;
 		[[=mf::save_t{ mf::required }, =mf::config]] int agreeing = 0;
 		[[=mf::save, =mf::config_t{ mf::optional }]] int agreeing_optional = 0;
 		int not_a_property = 0;
@@ -797,14 +798,16 @@ static_assert(mf::presence_of(^^properties_shape_test::all_public::first) == mf:
 static_assert(mf::presence_of<mf::save_t>(^^properties_shape_test::with_presence::disagreeing) == mf::optional);
 static_assert(mf::presence_of<mf::config_t>(^^properties_shape_test::with_presence::disagreeing) == mf::required);
 static_assert(properties_shape_test::is_presence_rejected<mf::property_t>(^^properties_shape_test::with_presence::disagreeing));
+static_assert(properties_shape_test::is_presence_rejected<mf::save_t>(^^properties_shape_test::with_presence::twice_in_one_group));
+static_assert(properties_shape_test::is_presence_rejected<mf::property_t>(^^properties_shape_test::with_presence::twice_in_one_group));
 static_assert(mf::presence_of(^^properties_shape_test::with_presence::agreeing) == mf::required);
 static_assert(mf::presence_of(^^properties_shape_test::with_presence::agreeing_optional) == mf::optional);
 static_assert(properties_shape_test::is_presence_rejected<mf::save_t>(^^properties_shape_test::with_presence::configured));
 static_assert(properties_shape_test::is_presence_rejected<mf::save_t>(^^properties_shape_test::with_presence::not_a_property));
 
-static_assert(mf::property_count<properties_shape_test::with_presence, mf::only<mf::save>> == 7);
+static_assert(mf::property_count<properties_shape_test::with_presence, mf::only<mf::save>> == 8);
 static_assert(mf::property_count<properties_shape_test::with_presence, mf::only<mf::config>> == 6);
-static_assert(mf::property_count<properties_shape_test::with_presence> == 17);
+static_assert(mf::property_count<properties_shape_test::with_presence> == 18);
 
 static_assert(properties_shape_test::is_info_rejected(properties_shape_test::with_hidden_field::hidden_field));
 static_assert(properties_shape_test::is_info_rejected(^^properties_shape_test::without_properties::value));

@@ -58,7 +58,6 @@ namespace multiform
 		consteval rename(const char (&text)[N]) : rename(detail::literal_text("mf::rename", text, N)) {}
 	};
 
-	// Whether a property must be present where an object is read from.
 	enum class presence : unsigned char
 	{
 		required,
@@ -68,9 +67,6 @@ namespace multiform
 	inline constexpr presence required = presence::required;
 	inline constexpr presence optional = presence::optional;
 
-	// A property, and the base of every property group. A group says whether its properties are
-	// required, and a field can say otherwise when it is marked: [[=mf::required_save]],
-	// [[=mf::optional_config]], or for any group [[=network_t{ mf::presence::optional }]].
 	struct property_t
 	{
 		presence needed;
@@ -81,7 +77,6 @@ namespace multiform
 	inline constexpr property_t property;
 	inline constexpr property_t optional_property{ presence::optional };
 
-	// What a program is configured with. Required: a configuration says everything.
 	struct config_t : property_t
 	{
 		constexpr config_t(presence needed_value = presence::required) noexcept : property_t(needed_value) {}
@@ -90,7 +85,6 @@ namespace multiform
 	inline constexpr config_t config;
 	inline constexpr config_t optional_config{ presence::optional };
 
-	// What a program saves and loads. Optional: an older save does not know the newer properties.
 	struct save_t : property_t
 	{
 		constexpr save_t(presence needed_value = presence::optional) noexcept : property_t(needed_value) {}
@@ -193,12 +187,17 @@ namespace multiform
 	namespace detail
 	{
 		template <auto annotation>
-		inline constexpr presence presence_in = annotation.needed;
+		inline constexpr presence presence_in = static_cast<const property_t&>(annotation).needed;
+
+		template <typename G>
+		inline constexpr bool keeps_presence = requires { requires std::same_as<decltype(&G::needed), presence property_t::*>; };
+
+		consteval presence presence_stored_in(std::meta::info annotation)
+		{
+			return std::meta::extract<presence>(std::meta::substitute(^^presence_in, { std::meta::constant_of(annotation) }));
+		}
 	}
 
-	// Whether the property is required, as its annotations of the group G and of the groups derived
-	// from G say. With no group named every group of the property is asked, and they must agree.
-	// A property without an annotation of its own, in a class marked with mf::properties, is required.
 	template <typename G = property_t>
 	[[nodiscard]] consteval presence presence_of(std::meta::info member)
 	{
@@ -214,7 +213,11 @@ namespace multiform
 				{
 					continue;
 				}
-				const presence here = std::meta::extract<presence>(std::meta::substitute(^^detail::presence_in, { std::meta::constant_of(annotation) }));
+				const presence here = detail::presence_stored_in(annotation);
+				if (here != presence::required && here != presence::optional)
+				{
+					detail::fail(member, "the group holds a value that is neither mf::presence::required nor mf::presence::optional");
+				}
 				if (found && here != result)
 				{
 					detail::fail(member, "the groups of the property disagree on whether it is required; say it on each of them, for example mf::required_save or mf::optional_config, or ask about one group");
@@ -280,6 +283,14 @@ namespace multiform
 				if (!std::meta::is_convertible_type(std::meta::add_pointer(type), ^^property_t*))
 				{
 					fail(entity, "a group derives from one group: a group with two would have two answers to whether its property is required; mark the field with both groups instead, [[=mf::save, =mf::config]]");
+				}
+				if (!std::meta::extract<bool>(std::meta::substitute(^^keeps_presence, { type })))
+				{
+					fail(entity, "the group declares a member 'needed' of its own, which hides the one that says whether a property is required and would be ignored; give the default to the constructor of the group instead, as mf::save_t does");
+				}
+				if (const presence stored = presence_stored_in(annotation); stored != presence::required && stored != presence::optional)
+				{
+					fail(entity, "the group holds a value that is neither mf::presence::required nor mf::presence::optional");
 				}
 				return annotation_kind::property;
 			}

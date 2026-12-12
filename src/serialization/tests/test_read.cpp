@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <initializer_list>
 #include <limits>
+#include <stdexcept>
 #include <string>
 #include <utility>
 
@@ -124,6 +125,58 @@ namespace read_test
 	{
 		int first = 1;
 		int second = 2;
+	};
+
+	struct fails_in_assignment
+	{
+		[[=mf::save]] std::string email = "old";
+		[[=mf::save]] int level = 1;
+
+		fails_in_assignment() = default;
+		fails_in_assignment(const fails_in_assignment&) = default;
+		fails_in_assignment& operator=(fails_in_assignment&& other)
+		{
+			email = std::move(other.email);
+			throw std::runtime_error("the assignment failed");
+		}
+	};
+
+	struct changes_more_in_assignment
+	{
+		[[=mf::save]] std::string email = "old";
+		[[=mf::save]] int level = 1;
+		double balance = 100;
+
+		changes_more_in_assignment() = default;
+		changes_more_in_assignment(const changes_more_in_assignment&) = default;
+		changes_more_in_assignment& operator=(changes_more_in_assignment&& other) noexcept
+		{
+			email = std::move(other.email);
+			balance = 0;
+			return *this;
+		}
+	};
+
+	struct forgets_in_copy
+	{
+		[[=mf::save]] std::string email = "old";
+		[[=mf::save]] int level = 1;
+		[[=mf::save]] position place;
+		double balance = 100;
+
+		forgets_in_copy() = default;
+		forgets_in_copy(const forgets_in_copy& other) : email(other.email), level(0), place{ 0, 0 }, balance(0) {}
+	};
+
+	struct without_assignment
+	{
+		[[=mf::save]] std::string email = "old";
+		[[=mf::save]] int level = 1;
+
+		without_assignment() = default;
+		without_assignment(const without_assignment&) = default;
+		without_assignment& operator=(const without_assignment&) = delete;
+		without_assignment& operator=(without_assignment&&) = delete;
 	};
 
 	struct numbers
@@ -500,6 +553,43 @@ TEST(read, an_update_with_an_error_changes_nothing)
 	ASSERT_FALSE(done.has_value());
 	EXPECT_EQ(done.error(), (sr::read_failure{ sr::read_error::another_kind, { "place", "y" } }));
 	EXPECT_EQ(player, read_test::player{});
+}
+
+TEST(read, an_update_does_not_use_the_assignment_of_the_type)
+{
+	const sr::value change = read_test::record_of({ { "email", "new" } });
+
+	read_test::fails_in_assignment failing;
+	ASSERT_TRUE(sr::update_from_value(failing, change).has_value());
+	EXPECT_EQ(failing.email, "new");
+	EXPECT_EQ(failing.level, 1);
+
+	read_test::changes_more_in_assignment greedy;
+	ASSERT_TRUE(sr::update_from_value(greedy, change).has_value());
+	EXPECT_EQ(greedy.email, "new");
+	EXPECT_EQ(greedy.balance, 100);
+
+	read_test::without_assignment fixed;
+	ASSERT_TRUE(sr::update_from_value(fixed, change).has_value());
+	EXPECT_EQ(fixed.email, "new");
+}
+
+TEST(read, an_update_touches_only_the_properties_that_the_record_names)
+{
+	read_test::forgets_in_copy target;
+	target.level = 7;
+	target.place = { 3.0, 4.0f };
+	const sr::value change = read_test::record_of({ { "email", "new" }, { "place", read_test::record_of({ { "y", 9.0 } }) } });
+	ASSERT_TRUE(sr::update_from_value(target, change).has_value());
+	EXPECT_EQ(target.email, "new");
+	EXPECT_EQ(target.level, 7);
+	EXPECT_EQ(target.place, (read_test::position{ 3.0, 9.0f }));
+	EXPECT_EQ(target.balance, 100);
+
+	const sr::value wrong = read_test::record_of({ { "email", "newer" }, { "level", "high" } });
+	EXPECT_FALSE(sr::update_from_value(target, wrong).has_value());
+	EXPECT_EQ(target.email, "new");
+	EXPECT_EQ(target.level, 7);
 }
 
 TEST(read, the_filter_of_reading_decides_what_may_be_changed)

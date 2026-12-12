@@ -43,14 +43,13 @@ namespace multiform
 
 	namespace detail
 	{
-		// mf::only<mf::required_save> would select exactly what mf::only<mf::save> selects.
 		template <typename Selector, auto group>
 		consteval Selector selector_of()
 		{
 			using type = std::remove_cv_t<decltype(group)>;
 			if constexpr (std::is_convertible_v<type*, property_t*> && std::default_initializable<type>)
 			{
-				static_assert(group.needed == type{}.needed, "multiform: mf::only and mf::except select by the type of the group and not by whether a property is required, so mf::only<mf::required_save> would select the same as mf::only<mf::save>; name the group alone: mf::only<mf::save>");
+				static_assert(static_cast<const property_t&>(group).needed == static_cast<const property_t&>(type{}).needed, "multiform: mf::only and mf::except select by the type of the group and not by whether a property is required, so mf::only<mf::required_save> would select the same as mf::only<mf::save>; name the group alone: mf::only<mf::save>");
 			}
 			return {};
 		}

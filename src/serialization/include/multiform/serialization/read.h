@@ -24,12 +24,12 @@ namespace multiform::serialization
 {
 	enum class read_error
 	{
-		another_kind,         // the value has a kind that the property does not take
-		missing_entry,        // the record has no entry for a property that must be read
-		unknown_entry,        // the record has an entry that is not one of the selected properties
-		out_of_range,         // the number does not fit the type of the property
-		loses_precision,      // the number cannot be stored in the type of the property exactly
-		unknown_enumerator,   // the text is not the name of an enumerator
+		another_kind,
+		missing_entry,
+		unknown_entry,
+		out_of_range,
+		loses_precision,
+		unknown_enumerator,
 	};
 
 	struct read_failure
@@ -42,8 +42,6 @@ namespace multiform::serialization
 
 	namespace detail
 	{
-		// A class that marks at least one of its fields as a property is read from a record.
-		// property_count of a type that is not a class is a compile error, so the class is checked first.
 		template <typename T>
 		concept read_from_record = std::is_class_v<T> && property_count<T> != 0;
 
@@ -90,7 +88,6 @@ namespace multiform::serialization
 			return std::unexpected(read_failure{ reason, path{ std::string(name) } });
 		}
 
-		// An integer of either kind is taken when it fits; a real is never taken, even 3.0.
 		template <integer_number Number>
 		std::expected<Number, read_error> integer_from(const value& given) noexcept
 		{
@@ -113,11 +110,8 @@ namespace multiform::serialization
 			return std::unexpected(read_error::another_kind);
 		}
 
-		// The largest integer up to which every integer is a double exactly: 2 to the power 53.
 		inline constexpr std::uint64_t largest_exact_integer = std::uint64_t{ 1 } << std::numeric_limits<double>::digits;
 
-		// A real is taken as it is. An integer is taken when the result is exactly the same number,
-		// because a text format cannot tell 5 from 5.0.
 		inline std::expected<double, read_error> double_from(const value& given) noexcept
 		{
 			if (const auto number = given.as_real())
@@ -167,12 +161,9 @@ namespace multiform::serialization
 			return narrow;
 		}
 
-		// What is read from a single value, as opposed to a record.
 		template <typename T>
 		concept read_from_one_value = std::same_as<T, bool> || integer_number<T> || real_number<T> || std::same_as<T, std::string> || std::is_enum_v<T>;
 
-		// Nothing is converted between kinds: a boolean from a boolean, a text from a text,
-		// an enum from the name of an enumerator; the numbers follow the rules above.
 		template <read_from_one_value Field>
 		std::expected<Field, read_error> one_value_from(const value& given)
 		{
@@ -231,15 +222,12 @@ namespace multiform::serialization
 			return false;
 		}
 
-		// An error that happened inside the property with this name.
 		inline std::unexpected<read_failure> inside(std::string_view name, read_failure&& failure)
 		{
 			failure.where.insert(failure.where.begin(), std::string(name));
 			return std::unexpected(std::move(failure));
 		}
 
-		// Reads into an object that nobody else sees yet: after an error the object is half changed.
-		// When an object is created a required property must have an entry; in an update no property must.
 		template <bool creating, property_group Group, typename T>
 			requires std::is_class_v<T> && without_qualifiers<T>
 		std::expected<void, read_failure> read_into(T& target, const value& tree)
@@ -306,12 +294,32 @@ namespace multiform::serialization
 		}
 	}
 
-	// Creates an object from a record. The record must have an entry for every selected property that
-	// is required, and no entry that is not a selected property. A property without an entry, and a
-	// property that is not selected, keep the value the type gives them by default.
-	// The properties of the group mf::save are read unless another group is named: from_value<T, mf::config_t>(tree).
-	// Whether a property is required is said by that group: mf::config is, mf::save is not,
-	// and a field can say otherwise: [[=mf::required_save]], [[=mf::optional_config]].
+	namespace detail
+	{
+		template <property_group Group, typename T>
+			requires std::is_class_v<T> && without_qualifiers<T>
+		void move_named_properties(T& target, T& changed, const value& tree) noexcept
+		{
+			const auto entries = tree.as_record();
+			template for (constexpr auto member : properties_of<T, only_t<Group>>())
+			{
+				using field = std::remove_cv_t<typename [: std::meta::type_of(member) :]>;
+				if (const value* given = find_entry(*entries, property_name_of(member)); given != nullptr)
+				{
+					if constexpr (read_from_record<field>)
+					{
+						move_named_properties<Group>(target.[:member:], changed.[:member:], *given);
+					}
+					else
+					{
+						static_assert(std::is_nothrow_move_assignable_v<field>);
+						target.[:member:] = std::move(changed.[:member:]);
+					}
+				}
+			}
+		}
+	}
+
 	template <typename T, detail::property_group Group = save_t>
 	[[nodiscard]] std::expected<T, read_failure> from_value(const value& tree)
 	{
@@ -334,9 +342,6 @@ namespace multiform::serialization
 		}
 	}
 
-	// Changes an object that exists. Every entry of the record must be a selected property; a selected
-	// property without an entry keeps its value. Either every entry is applied or the object is not changed.
-	// The group is named first: update_from_value<owner_write_t>(account, tree).
 	template <detail::property_group Group = save_t, typename T>
 	[[nodiscard]] std::expected<void, read_failure> update_from_value(T& target, const value& tree)
 	{
@@ -344,9 +349,9 @@ namespace multiform::serialization
 		{
 			static_assert(false, detail::requirement_message(^^T, "update_from_value changes an object of a class, and a constant object cannot be changed"));
 		}
-		else if constexpr (!std::copy_constructible<T> || !std::is_move_assignable_v<T>)
+		else if constexpr (!std::copy_constructible<T>)
 		{
-			static_assert(false, detail::requirement_message(^^T, "update_from_value changes a copy and puts it back, so that an error leaves the object as it was; the type needs a copy constructor and a move assignment"));
+			static_assert(false, detail::requirement_message(^^T, "update_from_value reads into a copy first, so that an error leaves the object as it was; the type needs a copy constructor"));
 		}
 		else
 		{
@@ -355,7 +360,7 @@ namespace multiform::serialization
 			{
 				return std::unexpected(std::move(done.error()));
 			}
-			target = std::move(changed);
+			detail::move_named_properties<Group>(target, changed, tree);
 			return {};
 		}
 	}

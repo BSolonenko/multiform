@@ -55,7 +55,6 @@ namespace multiform::serialization
 		template <typename T>
 		concept unsigned_number = std::unsigned_integral<T> && !character<T> && !std::same_as<T, bool> && sizeof(T) <= sizeof(std::uint64_t);
 
-		// A type as a field is described after const and volatile are taken off.
 		template <typename T>
 		concept without_qualifiers = std::same_as<T, std::remove_cv_t<T>>;
 
@@ -70,14 +69,10 @@ namespace multiform::serialization
 
 		struct record_access;
 
-		// What says which properties are written and read: a property group such as mf::save_t,
-		// or mf::property_t for every property. Nothing else can be given, so the set that is
-		// written and the set that is read are named by one word and cannot drift apart.
 		template <typename G>
 		concept property_group = std::derived_from<G, property_t> && std::is_convertible_v<G*, property_t*> && sizeof(G) == sizeof(property_t);
 	}
 
-	// A record is a list of named values. Its entries keep the order in which they were added, and their names are unique.
 	class record
 	{
 	public:
@@ -171,7 +166,6 @@ namespace multiform::serialization
 			return std::unexpected(value_error::another_kind);
 		}
 
-		// A view into a temporary value would outlive it.
 		std::expected<std::string_view, value_error> as_text() const&& = delete("multiform: this would be a view into a temporary value, which is gone at the end of the expression; give the value a name first");
 		std::expected<std::span<const value>, value_error> as_array() const&& = delete("multiform: this would be a view into a temporary value, which is gone at the end of the expression; give the value a name first");
 		std::expected<std::span<const entry>, value_error> as_record() const&& = delete("multiform: this would be a view into a temporary value, which is gone at the end of the expression; give the value a name first");
@@ -231,8 +225,6 @@ namespace multiform::serialization
 		return left.m_entries == right.m_entries;
 	}
 
-	// Two values are equal when they have the same kind and the same content: the integer 1 is not the real 1.
-	// A real that is not a number is equal to another one that is not a number, so a tree is always equal to its copy.
 	inline bool operator==(const value& left, const value& right)
 	{
 		const double* left_real = std::get_if<double>(&left.m_data);
@@ -248,7 +240,6 @@ namespace multiform::serialization
 	{
 		struct record_access
 		{
-			// For names that are already known to be unique, such as the property names of a class.
 			static void append(record& target, std::string_view name, value content)
 			{
 				target.m_entries.push_back(entry{ std::string(name), std::move(content) });

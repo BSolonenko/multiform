@@ -35,8 +35,6 @@ namespace multiform::serialization
 		template <typename T>
 		concept written_as_it_is = std::same_as<T, bool> || integer_number<T> || real_number<T> || text<T>;
 
-		// A class that marks at least one of its fields as a property is written as a record.
-		// property_count of a type that is not a class is a compile error, so the class is checked first.
 		template <typename T>
 		concept written_as_record = std::is_class_v<T> && property_count<T> != 0;
 
@@ -65,9 +63,6 @@ namespace multiform::serialization
 		}
 	}
 
-	// Writes the properties of one group into a value of the kind record: to_value(object) writes the
-	// group mf::save, to_value<mf::config_t>(object) another one, to_value<mf::property_t>(object) every property.
-	// A property that is itself an object with properties becomes a record inside, written with the same group.
 	template <detail::property_group Group = save_t, typename T>
 	[[nodiscard]] std::expected<value, write_failure> to_value(const T& source)
 	{

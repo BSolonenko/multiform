@@ -1,12 +1,3 @@
-// A space probe. Its state is an object with objects inside: a position, a power system and
-// an antenna. It is written once into a tree of values, and the same tree is then printed as
-// JSON, printed as "path = value" lines, measured as a binary packet and compared with a later
-// tree. None of the four tools knows the type "probe": they see the tree only.
-// Then the tree goes the other way: the probe is restored from it, and commands from Earth
-// change the probe, but only the properties that Earth is allowed to change.
-//
-// The three "formats" here are written for the demo in a few lines each;
-// the real formats will be parts of the module.
 
 #include <multiform/serialization.h>
 
@@ -38,11 +29,9 @@ namespace mission
 		safe,
 	};
 
-	// A group of our own: what is sent to Earth every minute.
 	struct telemetry_t : mf::property_t {};
 	inline constexpr telemetry_t telemetry;
 
-	// Another group: what a command from Earth may change.
 	struct command_t : mf::property_t {};
 	inline constexpr command_t command;
 
@@ -76,7 +65,7 @@ namespace mission
 		[[=mf::save, =telemetry]] vector position{ 512.4e6, -361.9e6, 12.7e6 };
 		[[=mf::save, =telemetry, =command, =mf::rename("power")]] power power_system;
 		[[=mf::save, =telemetry, =command, =mf::rename("antenna")]] antenna main_antenna;
-		std::uint64_t packets_sent = 0;   // not a property: never written
+		std::uint64_t packets_sent = 0;
 	};
 }
 
@@ -112,7 +101,6 @@ namespace tools
 		}
 	}
 
-	// Format 1: JSON. A record inside a record becomes an object inside an object.
 	std::string json(const sr::value& tree)
 	{
 		switch (tree.kind())
@@ -142,7 +130,6 @@ namespace tools
 		}
 	}
 
-	// The same JSON with a line for every entry.
 	void print_json(const sr::value& tree, const std::string& indent = "  ")
 	{
 		const std::span<const sr::entry> entries = *tree.as_record();
@@ -163,8 +150,6 @@ namespace tools
 		std::cout << indent << "}";
 	}
 
-	// Format 2: a line for every value with its path and its kind.
-	// The names of the kinds come from mf::enums: the library describes its own enum.
 	void print_lines(const sr::value& tree, const std::string& path = "")
 	{
 		for (const sr::entry& entry : *tree.as_record())
@@ -180,7 +165,6 @@ namespace tools
 		}
 	}
 
-	// Format 3: the size of a simple binary form. Names are not stored: both sides know the type.
 	std::size_t packed_size(const sr::value& tree)
 	{
 		switch (tree.kind())
@@ -210,7 +194,6 @@ namespace tools
 		}
 	}
 
-	// What changed between two trees of the same type, however deep.
 	void print_changes(const sr::value& before, const sr::value& after, const std::string& path = "")
 	{
 		const std::span<const sr::entry> old_entries = *before.as_record();
@@ -233,7 +216,6 @@ namespace tools
 
 namespace tools
 {
-	// A tree written by hand, as a command that came from Earth would be after its format was parsed.
 	sr::value record_of(std::initializer_list<sr::entry> entries)
 	{
 		sr::record result;
@@ -244,7 +226,6 @@ namespace tools
 		return sr::value(std::move(result));
 	}
 
-	// Applies a command with the filter 'command' and says what happened.
 	void send(mission::probe& target, const sr::value& order)
 	{
 		std::cout << "  " << json(order) << '\n';
